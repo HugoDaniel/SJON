@@ -3336,7 +3336,7 @@ test "code action suggests closest registered name for not_cross_ref" {
     // the test only cares that one of the two valid names lands.
     const new_text = act.edits[0].new_text;
     try std.testing.expect(std.mem.eql(u8, new_text, "p0") or std.mem.eql(u8, new_text, "p1"));
-    const expected_title = try std.fmt.allocPrint(arena, "Replace with `{s}`", .{new_text});
+    const expected_title = try arena.print("Replace with `{s}`", .{new_text});
     try std.testing.expectEqualStrings(expected_title, act.title);
 }
 
@@ -6833,7 +6833,7 @@ test "resolveContextAt: nested form sets parent_form_idx to outer" {
     const ctx = Handler.resolveContextAt(&doc.tree, doc.source, 13);
     const enc = ctx.enclosing_form_idx.?;
     const par = ctx.parent_form_idx.?;
-    try std.testing.expect(@intFromEnum(enc) != @intFromEnum(par));
+    try std.testing.expect(@backingInt(enc) != @backingInt(par));
     const par_hdr = doc.tree.formHeader(par);
     try std.testing.expectEqualStrings("outer", par_hdr.head);
 }
@@ -9465,13 +9465,13 @@ test "every diagnostic code has a documentation page" {
     // gen-explanations` emits one page per code from `Explanations`, so
     // this pins the other half of that contract: every code the enum can
     // produce resolves to a slug the generator emitted.
-    inline for (@typeInfo(sjon.Ast.Diagnostic.Code).@"enum".fields) |f| {
-        const href = Handler.codeHref(@field(sjon.Ast.Diagnostic.Code, f.name));
+    inline for (@typeInfo(sjon.Ast.Diagnostic.Code).@"enum".field_names) |field_name| {
+        const href = Handler.codeHref(@field(sjon.Ast.Diagnostic.Code, field_name));
         try std.testing.expectEqualStrings(
-            "https://hugodaniel.com/pages/sjon/errors/" ++ f.name,
+            "https://hugodaniel.com/pages/sjon/errors/" ++ field_name,
             href,
         );
-        try std.testing.expect(sjon.Explanations.lookup(f.name) != null);
+        try std.testing.expect(sjon.Explanations.lookup(field_name) != null);
     }
 }
 
@@ -10080,7 +10080,7 @@ test "materialize-defaults action inserts all omitted defaulted keys" {
 
     // The edit applied by hand reproduces a document that parses and no
     // longer needs materializing — the round-trip the client performs.
-    const applied = try std.fmt.allocPrint(fx.arena(), "{s}{s}{s}", .{
+    const applied = try fx.arena().print("{s}{s}{s}", .{
         src[0..edit.span_start], edit.new_text, src[edit.span_end..],
     });
     try std.testing.expectEqualStrings("(scene :fps 60 :depth 3)", applied);
@@ -10198,7 +10198,7 @@ test "effective document round-trips through the parser" {
     // produced text the parser rejects, a virtual document showing it
     // would be worse than none.
     const text = (try h.getEffectiveDocument(fx.arena(), "file:///a.sjon")).?;
-    const owned = try fx.arena().dupeZ(u8, text);
+    const owned = try fx.arena().dupeSentinel(u8, text, 0);
     var tree = try sjon.Parser.parse(a, owned);
     defer tree.deinit();
     try std.testing.expect(!tree.hasErrors());
@@ -10225,7 +10225,7 @@ test "effective document round-trips a default carrying escape-needing bytes" {
     try h.openDocument("file:///a.sjon", 1, "(scene)");
 
     const text = (try h.getEffectiveDocument(fx.arena(), "file:///a.sjon")).?;
-    const owned = try fx.arena().dupeZ(u8, text);
+    const owned = try fx.arena().dupeSentinel(u8, text, 0);
     var tree = try sjon.Parser.parse(a, owned);
     defer tree.deinit();
     try std.testing.expect(!tree.hasErrors());
@@ -10577,15 +10577,17 @@ test "evalDocument shares one budget across the whole document" {
     // let a document of N of these cost N × the cap; the whole-document
     // budget stops at the ceiling and marks the rest.
     const heavy = "(map [x] [0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31] (vec4 x x x x))";
-    const src = try std.fmt.allocPrint(a, "{s}\n{s}", .{ heavy, heavy });
+    const src = try a.print("{s}\n{s}", .{ heavy, heavy });
     defer a.free(src);
     try h.openDocument("file:///a.sjon", 1, src);
 
-    // One root costs ~44 KiB of result arena, so a 50 KiB pool affords
-    // the first and leaves the second short. Both assertions matter: the
-    // value pins that the pool was actually spent rather than never
-    // opened, and the failure pins that spending it was not free.
-    const entries = (try h.evalDocumentWithBudget(fx.arena(), "file:///a.sjon", 50_000)).?;
+    // One root costs ~91 KiB of result arena on Zig 0.17.1 (measured
+    // 0x16a50; 0.16's arena packed the same allocations into ~44 KiB), so
+    // a 128 KiB pool affords the first and leaves the second short. Both
+    // assertions matter: the value pins that the pool was actually spent
+    // rather than never opened, and the failure pins that spending it was
+    // not free.
+    const entries = (try h.evalDocumentWithBudget(fx.arena(), "file:///a.sjon", 128_000)).?;
     try std.testing.expectEqual(@as(usize, 2), entries.len);
     try std.testing.expect(entries[0].outcome == .value);
     try std.testing.expectEqual(Handler.EvalEntry.Failure.limit, entries[1].outcome.failure);
@@ -10914,8 +10916,8 @@ test "semantic token legends are the wire order clients were told" {
     }
 
     // The indices and bits themselves, since the legend only names them.
-    try std.testing.expectEqual(@as(u32, 1), @intFromEnum(Handler.SemanticToken.Type.macro));
-    try std.testing.expectEqual(@as(u32, 5), @intFromEnum(Handler.SemanticToken.Type.variable));
+    try std.testing.expectEqual(@as(u32, 1), @backingInt(Handler.SemanticToken.Type.macro));
+    try std.testing.expectEqual(@as(u32, 5), @backingInt(Handler.SemanticToken.Type.variable));
     const mods: Handler.SemanticToken.Mods = .{ .default_library = true };
     try std.testing.expectEqual(@as(u32, 0b010), mods.bits());
 }
@@ -10989,7 +10991,7 @@ test "workspace diagnostics carry per-file resultIds keyed on version + schema g
     // `textDocument/diagnostic` publishes for it, or the two requests'
     // caches disagree about the same file.
     const open_id = reportFor(first, "file:///open.sjon").result_id;
-    const want_open = try std.fmt.allocPrint(arena, "{d}:{d}", .{ @as(i64, 3), h.schema_generation });
+    const want_open = try arena.print("{d}:{d}", .{ @as(i64, 3), h.schema_generation });
     try std.testing.expectEqualStrings(want_open, open_id);
 
     // An unopened file has no version, so its id must key on content:
@@ -12771,7 +12773,7 @@ test "diagnosticResultId without context identity remains byte-identical" {
     try std.testing.expectEqualStrings("3:0", open_id);
 
     const disk = h.getDocument("file:///disk.sjon").?;
-    const want = try std.fmt.allocPrint(arena, "h{x}:0", .{std.hash.Wyhash.hash(0, disk.source)});
+    const want = try arena.print("h{x}:0", .{std.hash.Wyhash.hash(0, disk.source)});
     try std.testing.expectEqualStrings(want, try h.diagnosticResultId(arena, disk));
 }
 

@@ -24,8 +24,8 @@ pub fn main(init: std.process.Init) !u8 {
     defer out_writer.interface.flush() catch {};
     const out = &out_writer.interface;
 
-    inline for (@typeInfo(sjon.Ast.Diagnostic.Code).@"enum".fields) |f| {
-        try out.print("{s}\n", .{f.name});
+    inline for (@typeInfo(sjon.Ast.Diagnostic.Code).@"enum".field_names) |field_name| {
+        try out.print("{s}\n", .{field_name});
     }
     return 0;
 }

@@ -2016,7 +2016,7 @@ fn wrapEdit(
     );
     defer printed.deinit();
 
-    const printed_z = try gpa.dupeZ(u8, printed.data);
+    const printed_z = try gpa.dupeSentinel(u8, printed.data, 0);
     defer gpa.free(printed_z);
     var reprint = try Parser.parse(gpa, printed_z);
     defer reprint.deinit();
@@ -2289,7 +2289,7 @@ fn spliceEdits(
 
     for (actions[1..]) |action| {
         _ = arena.reset(.retain_capacity);
-        const cur_z = try gpa.dupeZ(u8, cur);
+        const cur_z = try gpa.dupeSentinel(u8, cur, 0);
         defer gpa.free(cur_z);
         var tree = try Parser.parse(gpa, cur_z);
         defer tree.deinit();
@@ -3019,11 +3019,11 @@ test "applyEdits: result matches threading applyEdit per action" {
     // Hand-fold the same three actions through single-action applyEdit.
     var step1 = try applyEditFromJsonString(a, "(stack 1 2 3)", "{\"op\":\"insert_positional\",\"path\":[],\"value\":4}", .{});
     defer step1.deinit();
-    const s1: [:0]const u8 = try a.dupeZ(u8, std.mem.trimEnd(u8, step1.data, "\n"));
+    const s1: [:0]const u8 = try a.dupeSentinel(u8, std.mem.trimEnd(u8, step1.data, "\n"), 0);
     defer a.free(s1);
     var step2 = try applyEditFromJsonString(a, s1, "{\"op\":\"remove_positional\",\"path\":[],\"index\":0}", .{});
     defer step2.deinit();
-    const s2: [:0]const u8 = try a.dupeZ(u8, std.mem.trimEnd(u8, step2.data, "\n"));
+    const s2: [:0]const u8 = try a.dupeSentinel(u8, std.mem.trimEnd(u8, step2.data, "\n"), 0);
     defer a.free(s2);
     var step3 = try applyEditFromJsonString(a, s2, "{\"op\":\"replace\",\"path\":[1],\"value\":99}", .{});
     defer step3.deinit();
@@ -3743,16 +3743,26 @@ test "the forest ops refuse path and root rather than ignoring them" {
     }
 }
 
+/// Comptime string repetition — the 0.17.1 replacement for the removed
+/// `unit ** n` operator for multi-byte units (`@splat` covers single
+/// bytes only). Comptime parameters, so calls compose with `++`. Test
+/// helper for the deep-document fixtures below.
+fn repeat(comptime unit: []const u8, comptime n: usize) [unit.len * n]u8 {
+    var buf: [unit.len * n]u8 = undefined;
+    for (0..n) |i| @memcpy(buf[i * unit.len ..][0..unit.len], unit);
+    return buf;
+}
+
 test "insert_root: the depth ceiling still measures the result" {
     // The forest ops take no `path`, so `requireTarget`' bound never
     // runs for them — the output measurement in `applyEditToTree` is the
     // only thing between a 1025-deep value and every consumer downstream.
     const a = testing.allocator;
-    const deep = "[" ** 1025 ++ "null" ++ "]" ** 1025;
+    const deep = repeat("[", 1025) ++ "null" ++ repeat("]", 1025);
     const json = "{\"op\":\"insert_root\",\"value\":" ++ deep ++ "}";
     try testing.expectError(error.DepthExceeded, applyEditFromJsonString(a, "(a)", json, .{}));
 
-    const ok = "[" ** 1023 ++ "null" ++ "]" ** 1023;
+    const ok = repeat("[", 1023) ++ "null" ++ repeat("]", 1023);
     const ok_json = "{\"op\":\"insert_root\",\"value\":" ++ ok ++ "}";
     const got = try applyEditFromJsonString(a, "(a)", ok_json, .{});
     got.deinit();
@@ -4047,8 +4057,8 @@ test "wrap: a batch whose result would exceed MAX_EDIT_PATH_DEPTH is DepthExceed
     // tree no consumer is allowed to see; a few hundred such ops
     // overflowed the host stack in `cloneNode`.
     const a = testing.allocator;
-    const template = "[" ** 600 ++ "null" ++ "]" ** 600;
-    const hole = "[" ++ "0," ** 599 ++ "0]";
+    const template = repeat("[", 600) ++ "null" ++ repeat("]", 600);
+    const hole = "[" ++ repeat("0,", 599) ++ "0]";
     const json = "{\"op\":\"wrap\",\"path\":[],\"value\":" ++ template ++ ",\"hole\":" ++ hole ++ "}";
     var parsed = try std.json.parseFromSlice(std.json.Value, a, json, .{});
     defer parsed.deinit();
@@ -4162,7 +4172,7 @@ fn expectSplice(source: [:0]const u8, action_json: []const u8) ![]u8 {
     try testing.expectEqualStrings(edit.new_text, got.data[edit.span_start..tail_at]);
 
     // The re-parse leg: a splice's output is still a document.
-    const got_z = try a.dupeZ(u8, got.data);
+    const got_z = try a.dupeSentinel(u8, got.data, 0);
     defer a.free(got_z);
     var back = try Parser.parse(a, got_z);
     defer back.deinit();
@@ -4443,7 +4453,7 @@ test "preserve: a batch equals threading the actions one at a time" {
     const batched = try applyEditsFromJsonString(a, source, batch, preserve);
     defer batched.deinit();
 
-    var threaded = try a.dupeZ(u8, source);
+    var threaded = try a.dupeSentinel(u8, source, 0);
     defer a.free(threaded);
     for ([_][]const u8{
         \\{"op":"set_keyword","path":[],"key":"w","value":1024}
@@ -4455,7 +4465,7 @@ test "preserve: a batch equals threading the actions one at a time" {
     }) |action_json| {
         const step = try applyEditFromJsonString(a, threaded, action_json, preserve);
         defer step.deinit();
-        const next = try a.dupeZ(u8, step.data);
+        const next = try a.dupeSentinel(u8, step.data, 0);
         a.free(threaded);
         threaded = next;
     }

@@ -152,7 +152,10 @@ pub fn initializationRoots(
         }
     }
 
-    return .{ .arena = arena, .items = try items.toOwnedSlice(a) };
+    // Hoisted for the same reason as the legacy-project return above: the
+    // slice extraction must finish before `.arena = arena` copies the state.
+    const owned_items = try items.toOwnedSlice(a);
+    return .{ .arena = arena, .items = owned_items };
 }
 
 /// Discover the association for `document_uri` against `roots`.
@@ -216,14 +219,21 @@ pub fn discover(
     };
 
     // Only a legacy marker: use that project, with no upward search.
+    // The join is hoisted out of the return literal on purpose: struct
+    // fields have no guaranteed evaluation order, so an allocation inside
+    // the literal could run after `.arena = arena` captured the arena
+    // state — the new bucket would then link only into the local arena
+    // and leak when the function returns (0.17 evaluates the arena copy
+    // first; 0.16 happened not to).
     if (!has_config) {
+        const project_path = try std.fs.path.join(a, &.{ found_dir, markers.project });
         return .{
             .arena = arena,
             .state = .unconfigured,
             .document_path = document_path,
             .root = root_copy,
             .marker_dir = found_dir,
-            .project_path = try std.fs.path.join(a, &.{ found_dir, markers.project }),
+            .project_path = project_path,
         };
     }
 
@@ -413,8 +423,7 @@ fn discoverDocument(roots: []const Root, document_uri: []const u8) !Selection {
 }
 
 fn validConfig(pattern: []const u8) ![:0]u8 {
-    return std.fmt.allocPrintSentinel(
-        testing.allocator,
+    return testing.allocator.printSentinel(
         "(sjon-lsp :version 1 :bundles [(bundle :name b :files [\"{s}\"] :manifests [\"manifest.sjon\"])])",
         .{pattern},
         0,
@@ -698,8 +707,7 @@ test "discovery: spaces Unicode and percent-encoded URIs select the same config"
     try testing.expectEqual(State.ready, encoded.state);
     try testing.expect(std.mem.endsWith(u8, encoded.marker_dir.?, "/w\u{00f6}rk space"));
 
-    const literal_uri = try std.fmt.allocPrint(
-        f.arena.allocator(),
+    const literal_uri = try f.arena.allocator().print(
         "file://{s}/w\u{00f6}rk space/doc.sjon",
         .{f.dir},
     );
@@ -746,8 +754,7 @@ test "discovery: var and private-var aliases are not merged" {
     // compare the lexical spellings and keep them distinct.
     try f.tmp.dir.symLink(testing.io, try f.path("var"), "private/var", .{});
 
-    const alias_doc_uri = try std.fmt.allocPrint(
-        f.arena.allocator(),
+    const alias_doc_uri = try f.arena.allocator().print(
         "file://{s}/private/var/ws/nested/doc.sjon",
         .{f.dir},
     );

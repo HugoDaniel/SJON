@@ -193,9 +193,9 @@ pub fn appendExprValue(
     depth: usize,
 ) Error!bool {
     switch (v) {
-        .number => |n| try buf.appendSlice(arena, try std.fmt.allocPrint(arena, "{d}", .{n})),
-        .integer_i64 => |n| try buf.appendSlice(arena, try std.fmt.allocPrint(arena, "{d}", .{n})),
-        .integer_u64 => |n| try buf.appendSlice(arena, try std.fmt.allocPrint(arena, "{d}", .{n})),
+        .number => |n| try buf.appendSlice(arena, try arena.print("{d}", .{n})),
+        .integer_i64 => |n| try buf.appendSlice(arena, try arena.print("{d}", .{n})),
+        .integer_u64 => |n| try buf.appendSlice(arena, try arena.print("{d}", .{n})),
         .boolean => |b| try buf.appendSlice(arena, if (b) "true" else "false"),
         .nil => try buf.appendSlice(arena, "nil"),
         // Escaped, not spliced raw: this text is inserted into the author's
@@ -306,7 +306,7 @@ test "rendered strings re-parse: every escape-needing byte survives the splice" 
         try std.testing.expectEqualStrings(from_value.items, from_default.items);
 
         // The real assertion: what we emit parses back to what we had.
-        const src = try std.fmt.allocPrintSentinel(a, "(f :k {s})", .{from_value.items}, 0);
+        const src = try a.printSentinel("(f :k {s})", .{from_value.items}, 0);
         var tree = try Parser.parse(std.testing.allocator, src);
         defer tree.deinit();
         try std.testing.expect(!tree.hasErrors());
@@ -330,7 +330,7 @@ test "rendering is idempotent: splicing twice equals splicing once" {
     var once: std.ArrayList(u8) = .empty;
     try std.testing.expect(try appendExprValue(a, &once, .{ .string = raw }, 0));
 
-    const src = try std.fmt.allocPrintSentinel(a, "(f :k {s})", .{once.items}, 0);
+    const src = try a.printSentinel("(f :k {s})", .{once.items}, 0);
     var tree = try Parser.parse(std.testing.allocator, src);
     defer tree.deinit();
     const form = tree.formHeader(tree.root[0]);
@@ -410,7 +410,7 @@ pub fn appendDefaultLiteral(
     depth: usize,
 ) Error!void {
     switch (d) {
-        .number => |n| try buf.appendSlice(arena, try std.fmt.allocPrint(arena, "{d}", .{n})),
+        .number => |n| try buf.appendSlice(arena, try arena.print("{d}", .{n})),
         // Manifest defaults arrive escape-*decoded* from the parser, so
         // `:default "say \"hi\""` is the two-quote string here and must be
         // re-escaped on the way back into source text.

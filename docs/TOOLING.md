@@ -747,6 +747,7 @@ channel. `sjon --help` is the authoritative list; the common verbs:
 |---|---|
 | `check` (default) | `sjon *.sjon` — check documents or the current project; `--watch` re-runs on change (editing a manifest re-checks every document in the project) |
 | `validate` | `sjon validate doc.sjon` (or `-` for stdin) |
+| `inspect` | `sjon inspect doc.sjon` — declared identities (name, status, LANGUAGE.md §11.2 address) beside diagnostics; `--format=json` composes with `jq` into `sjon edit` |
 | `eval` | `sjon eval doc.sjon` — print each expression root's value (`--format=json` for the corpus value grammar) |
 | `query` | `sjon query pat.sjon --begin=0 --end=720720 --seed=0` — pattern window to `(haps …)` |
 | `effective` | `sjon effective doc.sjon` — the document with omitted defaults spliced in; `diff <(sjon effective a) <(sjon effective b)` compares what documents mean |
@@ -841,6 +842,112 @@ back the parser's recovery. A failing action names itself:
 $ sjon edit scene.sjon '{"op":"replace","path":["nope"],"value":1}'
 sjon edit: PathNotFound (action 0)
 ```
+
+### Declared identities from a script
+
+`sjon inspect FILE|-` is `validate`'s pipeline with a different writer: it
+validates the document and prints its declared identities beside the
+diagnostics. Each identity row names a declared symbol, says whether it
+resolves, and carries the `{root, path}` address an edit action takes
+([LANGUAGE.md §11.2](LANGUAGE.md)), so a script can discover a
+declaration and edit it without embedding the WASM runtime and without
+parsing human text. Given a piece whose inline `(plugin :name gfx …)` is
+root 0 and whose `(define :name MAX_BONES :value 128)` is root 1:
+
+```console
+$ sjon inspect piece.sjon
+resolved gfx/define MAX_BONES @1
+
+$ sjon inspect --format=json piece.sjon
+{
+  "file": "piece.sjon",
+  "project_file": null,
+  "diagnostics": [],
+  "identities": [{"registry":"gfx/define","scope":[],"symbol":"MAX_BONES","status":"resolved","address":{"root":1,"path":[]}}]
+}
+```
+
+The JSON envelope is `validate --format=json`'s — `file`, `project_file`,
+and `diagnostics` in the same per-diagnostic shape — with a trailing
+`identities` array (`[]` when the document declares nothing). Each row
+is:
+
+- `registry` — the `<plugin>/<form>` vocabulary, not free text;
+- `scope` — the outermost-first chain of parent identities, each
+  `{"registry":"…","symbol":"…"}`, empty at document scope;
+- `symbol` — the declared name;
+- `status` — `resolved` or `ambiguous`;
+- `address` — `{"root":N,"path":[…]}` in the edit grammar's spelling
+  ([LANGUAGE.md §11.2](LANGUAGE.md)), or `null` when ambiguous.
+
+Rows are in the projection's deterministic `(registry, scope, symbol)`
+order. After the diagnostics, each row prints on its own line — status,
+registry, scope links as `registry/symbol` joined by ` > ` when
+non-empty, symbol, `@root`, and path steps as `:key` or `[n]` when
+non-empty — in both human and rich output. An ambiguous row keeps the
+name, loses the address, and ends its line at the symbol — a name two
+author spellings contend for must not silently resolve to either site:
+
+```console
+$ sjon inspect --format=json dup.sjon | jq -c .identities
+[{"registry":"gfx/define","scope":[],"symbol":"MAX_BONES","status":"ambiguous","address":null}]
+```
+
+Its line is `ambiguous gfx/define MAX_BONES`. Rows are payload,
+never errors; the exit code is decided by diagnostics alone, exactly as
+`validate` decides it. Two same-named `:name` declarations carry the
+err-severity `duplicate_cross_ref_target` diagnostic, so that document
+exits 1 while still printing its ambiguous row; a clean document exits 0
+(usage errors 2, internal errors 3). Diagnostics and rows arrive in one
+call:
+`conformance/cases/scalar-or-ref-checked-ref/document.sjon` has a typo'd
+reference and prints both, exiting 1:
+
+```console
+$ sjon inspect conformance/cases/scalar-or-ref-checked-ref/document.sjon
+conformance/cases/scalar-or-ref-checked-ref/document.sjon:38:14: error: not_cross_ref: form `mesh` keyword `:bones` expects `bone-count-or-ref`, got `MAX_BONE` (no `(gfx/define :name …)` form declares this name)
+  at mesh/bones (phase: validation)
+1 error
+resolved gfx/define MAX_BONES @1
+```
+
+`inspect` shares `validate`'s `--format=` (`auto` renders rich on a
+terminal and human when piped; `human`, `rich`, and `json` are accepted;
+`--format=github` is refused — annotations belong to the checking verbs),
+`--project-root=DIR` / `--project-root DIR`, `--no-project`, and `-` for
+stdin. It has no `--against` variant yet. `--identities` is accepted as
+the explicit spelling of the default (and only) section today, with
+byte-identical output.
+
+Because the address is already an edit action's fields, a script goes
+from a declared name to an edited document without parsing human text:
+pick the row with `jq`, lift its `.address` into a `replace` action whose
+`path` is the declaration's path plus `"value"`, and hand the batch to
+`sjon edit`:
+
+```console
+$ sjon inspect --format=json piece.sjon \
+    | jq -c '.identities[]
+             | select(.symbol == "MAX_BONES" and .status == "resolved")
+             | {op: "replace", root: .address.root,
+                path: (.address.path + ["value"]), value: 256}' \
+    | sjon edit piece.sjon --actions=-
+(plugin :name gfx :version "1.0.0"
+  (value-kind :name define-ref :underlying symbol
+    :cross-ref (cross-ref :target define :name-key name))
+  (form :name define
+    (key :name name :type symbol)
+    (key :name value :type number))
+  (form :name mesh
+    (key :name bones :type define-ref)))
+(define :name MAX_BONES :value 256)
+(mesh :bones MAX_BONES)
+```
+
+The emitted action is
+`{"op":"replace","root":1,"path":["value"],"value":256}`: `root` from the
+row's address and `path` the declaration's path plus `"value"` — the
+`:value` key's segment. Only that span changes.
 
 ### From a bare code to an explanation
 

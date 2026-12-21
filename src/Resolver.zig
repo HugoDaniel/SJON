@@ -200,8 +200,7 @@ pub fn parseReference(
                         .span = kv.key_span,
                         .severity = .err,
                         .code = .unknown_key,
-                        .message = try std.fmt.allocPrint(
-                            arena,
+                        .message = try arena.print(
                             "unknown key `:{s}` on (use-plugin …); expected :path, :version, or :hash",
                             .{kv.key},
                         ),
@@ -272,8 +271,7 @@ fn expectStringValue(
             .span = tree.spanOf(kv.value),
             .severity = .err,
             .code = .invalid_manifest,
-            .message = try std.fmt.allocPrint(
-                arena,
+            .message = try arena.print(
                 "(use-plugin …) :{s} must be a string",
                 .{key_name},
             ),

@@ -38,7 +38,7 @@ pub fn lookup(name: []const u8) ?Entry {
 /// The entry for `code`. Total: every variant has one, proven at
 /// compile time by `by_code` below.
 pub fn byCode(code: Ast.Diagnostic.Code) Entry {
-    return by_code[@intFromEnum(code)];
+    return by_code[@backingInt(code)];
 }
 
 /// `Code` ordinal → entry, built once at compile time.
@@ -50,16 +50,16 @@ pub fn byCode(code: Ast.Diagnostic.Code) Entry {
 /// instead of the only one. Adding a `Diagnostic.Code` variant without
 /// its explanation stops the build in the same commit that adds it.
 const by_code = blk: {
-    const fields = @typeInfo(Ast.Diagnostic.Code).@"enum".fields;
-    var slots: [fields.len]?Entry = @splat(null);
+    const field_names = @typeInfo(Ast.Diagnostic.Code).@"enum".field_names;
+    var slots: [field_names.len]?Entry = @splat(null);
     for (table) |e| {
-        const i = @intFromEnum(e.code);
+        const i = @backingInt(e.code);
         if (slots[i] != null) @compileError("duplicate explanation entry for `" ++ @tagName(e.code) ++ "`");
         slots[i] = e;
     }
-    var out: [fields.len]Entry = undefined;
-    for (&out, slots, fields) |*slot, filled, f| {
-        slot.* = filled orelse @compileError("missing explanation for `" ++ f.name ++ "`");
+    var out: [field_names.len]Entry = undefined;
+    for (&out, slots, field_names) |*slot, filled, field_name| {
+        slot.* = filled orelse @compileError("missing explanation for `" ++ field_name ++ "`");
     }
     break :blk out;
 };
@@ -842,10 +842,10 @@ test "Explanations: every Diagnostic.Code variant has an entry" {
     // Audit step: every code in the wire-stable enum must have an
     // entry. Append-only enum means this guard is one-way, but it
     // prevents accidental omissions from sneaking through review.
-    inline for (@typeInfo(Ast.Diagnostic.Code).@"enum".fields) |f| {
-        const found = lookup(f.name);
+    inline for (@typeInfo(Ast.Diagnostic.Code).@"enum".field_names) |field_name| {
+        const found = lookup(field_name);
         if (found == null) {
-            std.debug.print("missing explanation for `{s}`\n", .{f.name});
+            std.debug.print("missing explanation for `{s}`\n", .{field_name});
             return error.TestExpectedNonNull;
         }
     }

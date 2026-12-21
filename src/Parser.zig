@@ -831,12 +831,12 @@ fn computeChildStep(a: Allocator, parent: *const Frame) Allocator.Error!ChildSte
                 .keyword => {},
             };
             break :blk .{
-                .step = try std.fmt.allocPrint(a, "{d}", .{n}),
+                .step = try a.print("{d}", .{n}),
                 .via_kvpair = false,
             };
         },
         .vector => .{
-            .step = try std.fmt.allocPrint(a, "{d}", .{parent.children.items.len}),
+            .step = try a.print("{d}", .{parent.children.items.len}),
             .via_kvpair = false,
         },
     };
@@ -892,12 +892,12 @@ fn buildPath(
                         .positional => positional_n += 1,
                         .keyword => {},
                     };
-                    const idx = try std.fmt.allocPrint(a, "{d}", .{positional_n});
+                    const idx = try a.print("{d}", .{positional_n});
                     try buf.append(a, idx);
                 }
             },
             .vector => {
-                const idx = try std.fmt.allocPrint(a, "{d}", .{top.children.items.len});
+                const idx = try a.print("{d}", .{top.children.items.len});
                 try buf.append(a, idx);
             },
             .root => {},
@@ -1517,7 +1517,7 @@ test "parse string with escape" {
     );
     defer tree.deinit();
     try testing.expectEqual(.string, tree.tagOf(tree.root[0]));
-    const si: Ast.StringIndex = @enumFromInt(tree.dataOf(tree.root[0]).single);
+    const si: Ast.StringIndex = @fromBackingInt(@intCast(tree.dataOf(tree.root[0]).single));
     try testing.expectEqualStrings("hi\nthere", tree.stringSlice(si));
 }
 
@@ -1566,7 +1566,7 @@ test "nested form" {
     // First child: `:ortho` is positional (followed by another keyword).
     const ortho_idx = camera.children[0];
     try testing.expectEqual(.keyword, tree.tagOf(ortho_idx));
-    const ortho_si: Ast.StringIndex = @enumFromInt(tree.dataOf(ortho_idx).single);
+    const ortho_si: Ast.StringIndex = @fromBackingInt(@intCast(tree.dataOf(ortho_idx).single));
     try testing.expectEqualStrings("ortho", tree.stringSlice(ortho_si));
 
     // Second child: `:zoom 2` keyword pair.
@@ -1590,7 +1590,7 @@ test "trailing keyword becomes positional flag" {
     const camera = tree.formHeader(tree.root[0]);
     try testing.expectEqual(@as(usize, 1), camera.children.len);
     try testing.expectEqual(.keyword, tree.tagOf(camera.children[0]));
-    const si: Ast.StringIndex = @enumFromInt(tree.dataOf(camera.children[0]).single);
+    const si: Ast.StringIndex = @fromBackingInt(@intCast(tree.dataOf(camera.children[0]).single));
     try testing.expectEqualStrings("ortho", tree.stringSlice(si));
 }
 
@@ -1755,10 +1755,10 @@ test "vector treats `:kw v` as two positional elements" {
     try testing.expectEqual(@as(usize, 5), elems.len);
     try testing.expectEqual(@as(f64, 1), tree.numberOf(elems[0]));
     try testing.expectEqual(.keyword, tree.tagOf(elems[1]));
-    const foo_si: Ast.StringIndex = @enumFromInt(tree.dataOf(elems[1]).single);
+    const foo_si: Ast.StringIndex = @fromBackingInt(@intCast(tree.dataOf(elems[1]).single));
     try testing.expectEqualStrings("foo", tree.stringSlice(foo_si));
     try testing.expectEqual(.string, tree.tagOf(elems[2]));
-    const bar_si: Ast.StringIndex = @enumFromInt(tree.dataOf(elems[2]).single);
+    const bar_si: Ast.StringIndex = @fromBackingInt(@intCast(tree.dataOf(elems[2]).single));
     try testing.expectEqualStrings("bar", tree.stringSlice(bar_si));
     try testing.expectEqual(.boolean_true, tree.tagOf(elems[3]));
     try testing.expectEqual(.nil, tree.tagOf(elems[4]));
@@ -1828,7 +1828,7 @@ test "top-level keyword pair followed by positional" {
     try testing.expect(tree.hasErrors());
     try testing.expectEqual(@as(usize, 3), tree.root.len);
     try testing.expectEqual(.keyword, tree.tagOf(tree.root[0]));
-    const foo_si: Ast.StringIndex = @enumFromInt(tree.dataOf(tree.root[0]).single);
+    const foo_si: Ast.StringIndex = @fromBackingInt(@intCast(tree.dataOf(tree.root[0]).single));
     try testing.expectEqualStrings("foo", tree.stringSlice(foo_si));
     try testing.expectEqual(@as(f64, 1), tree.numberOf(tree.root[1]));
     try testing.expectEqual(@as(f64, 2), tree.numberOf(tree.root[2]));
@@ -2073,7 +2073,7 @@ test "string with all recognized escapes round-trips to runtime bytes" {
     var tree = try parse(testing.allocator, src);
     defer tree.deinit();
     try testing.expectEqual(.string, tree.tagOf(tree.root[0]));
-    const si: Ast.StringIndex = @enumFromInt(tree.dataOf(tree.root[0]).single);
+    const si: Ast.StringIndex = @fromBackingInt(@intCast(tree.dataOf(tree.root[0]).single));
     const got = tree.stringSlice(si);
     const want = "a\nb\tc\rd\\e\"f\x00g";
     try testing.expectEqualSlices(u8, want, got);
@@ -2088,7 +2088,7 @@ test "string with unrecognized escape emits diagnostic but keeps content" {
     var tree = try parse(testing.allocator, src);
     defer tree.deinit();
     try testing.expect(tree.hasErrors());
-    const si: Ast.StringIndex = @enumFromInt(tree.dataOf(tree.root[0]).single);
+    const si: Ast.StringIndex = @fromBackingInt(@intCast(tree.dataOf(tree.root[0]).single));
     try testing.expectEqualStrings("helloqworld", tree.stringSlice(si));
 }
 
@@ -2228,7 +2228,7 @@ fn parseSingleString(src: [:0]const u8) !struct { tree: Ast.Tree, content: []con
     errdefer tree.deinit();
     try testing.expectEqual(@as(usize, 1), tree.root.len);
     try testing.expectEqual(.string, tree.tagOf(tree.root[0]));
-    const si: Ast.StringIndex = @enumFromInt(tree.dataOf(tree.root[0]).single);
+    const si: Ast.StringIndex = @fromBackingInt(@intCast(tree.dataOf(tree.root[0]).single));
     return .{ .tree = tree, .content = tree.stringSlice(si) };
 }
 
@@ -2335,7 +2335,7 @@ test "raw string: as keyword pair value (single-line body, clean content)" {
     const kp = tree.kvpairHeader(f.children[0]);
     try testing.expectEqualStrings("code", kp.key);
     try testing.expectEqual(.string, tree.tagOf(kp.value));
-    const si: Ast.StringIndex = @enumFromInt(tree.dataOf(kp.value).single);
+    const si: Ast.StringIndex = @fromBackingInt(@intCast(tree.dataOf(kp.value).single));
     try testing.expectEqualStrings(
         "@vertex fn vs() -> vec4f { return vec4f(0); }",
         tree.stringSlice(si),
@@ -2356,7 +2356,7 @@ test "raw string: as keyword pair value (multi-line body, content has \\n)" {
     try testing.expect(!tree.hasErrors());
     const f = tree.formHeader(tree.root[0]);
     const kp = tree.kvpairHeader(f.children[0]);
-    const si: Ast.StringIndex = @enumFromInt(tree.dataOf(kp.value).single);
+    const si: Ast.StringIndex = @fromBackingInt(@intCast(tree.dataOf(kp.value).single));
     try testing.expectEqualStrings(
         "\n@vertex fn vs() -> vec4f { return vec4f(0); }\n",
         tree.stringSlice(si),
@@ -2383,8 +2383,8 @@ test "raw string: regular and raw forms with byte-equal bodies decode identicall
     defer tree.deinit();
     try testing.expect(!tree.hasErrors());
     try testing.expectEqual(@as(usize, 2), tree.root.len);
-    const a_si: Ast.StringIndex = @enumFromInt(tree.dataOf(tree.root[0]).single);
-    const b_si: Ast.StringIndex = @enumFromInt(tree.dataOf(tree.root[1]).single);
+    const a_si: Ast.StringIndex = @fromBackingInt(@intCast(tree.dataOf(tree.root[0]).single));
+    const b_si: Ast.StringIndex = @fromBackingInt(@intCast(tree.dataOf(tree.root[1]).single));
     try testing.expectEqualStrings("hello", tree.stringSlice(a_si));
     try testing.expectEqualStrings("hello", tree.stringSlice(b_si));
 }
@@ -2450,7 +2450,7 @@ test "raw string: top-level standalone document — single value is the whole tr
     try testing.expect(!tree.hasErrors());
     try testing.expectEqual(@as(usize, 1), tree.root.len);
     try testing.expectEqual(.string, tree.tagOf(tree.root[0]));
-    const si: Ast.StringIndex = @enumFromInt(tree.dataOf(tree.root[0]).single);
+    const si: Ast.StringIndex = @fromBackingInt(@intCast(tree.dataOf(tree.root[0]).single));
     try testing.expectEqualStrings("\nlone\n", tree.stringSlice(si));
 }
 
@@ -2474,7 +2474,7 @@ test "raw string: many siblings inside a vector each decode independently" {
     const want = [_][]const u8{ "\none\n", "\ntwo\n", "\nthree\n" };
     for (elems, 0..) |node, i| {
         try testing.expectEqual(.string, tree.tagOf(node));
-        const si: Ast.StringIndex = @enumFromInt(tree.dataOf(node).single);
+        const si: Ast.StringIndex = @fromBackingInt(@intCast(tree.dataOf(node).single));
         try testing.expectEqualStrings(want[i], tree.stringSlice(si));
     }
 }
@@ -2520,7 +2520,7 @@ test "raw string: kvpair value containing structural sigils round-trips inert" {
     try testing.expect(!tree.hasErrors());
     const f = tree.formHeader(tree.root[0]);
     const kp = tree.kvpairHeader(f.children[0]);
-    const si: Ast.StringIndex = @enumFromInt(tree.dataOf(kp.value).single);
+    const si: Ast.StringIndex = @fromBackingInt(@intCast(tree.dataOf(kp.value).single));
     try testing.expectEqualStrings(want, tree.stringSlice(si));
 }
 
@@ -2820,7 +2820,7 @@ test "parse: `\\u{1F600}` falls into unrecognized-escape recovery (lexer-permiss
     defer tree.deinit();
     try testing.expect(tree.hasErrors());
     try testing.expectEqual(.string, tree.tagOf(tree.root[0]));
-    const si: Ast.StringIndex = @enumFromInt(tree.dataOf(tree.root[0]).single);
+    const si: Ast.StringIndex = @fromBackingInt(@intCast(tree.dataOf(tree.root[0]).single));
     try testing.expectEqualStrings("u{1F600}", tree.stringSlice(si));
 }
 

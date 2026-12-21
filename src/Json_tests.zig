@@ -316,7 +316,7 @@ test "round-trip: parse → toJson → fromJson → print" {
     defer printed.deinit();
 
     // Reconstructed text should parse cleanly and reach an equivalent tree.
-    const printed_z = try testing.allocator.dupeZ(u8, printed.data);
+    const printed_z = try testing.allocator.dupeSentinel(u8, printed.data, 0);
     defer testing.allocator.free(printed_z);
     var reparsed = try Parser.parse(testing.allocator, printed_z);
     defer reparsed.deinit();
@@ -345,7 +345,7 @@ test "keyword $kw round-trips through fromJson" {
     var tree = try fromJson(testing.allocator, .{ .object = obj }, .{});
     defer tree.deinit();
     try testing.expectEqual(.keyword, tree.tagOf(tree.root[0]));
-    const si: Ast.StringIndex = @enumFromInt(tree.dataOf(tree.root[0]).single);
+    const si: Ast.StringIndex = @fromBackingInt(@intCast(tree.dataOf(tree.root[0]).single));
     try testing.expectEqualStrings("hello", tree.stringSlice(si));
 }
 
@@ -778,7 +778,7 @@ test "Tree: parse → toJson → fromJson → print round-trip" {
     const printed = try Printer.print(testing.allocator, rebuilt2, .{});
     defer printed.deinit();
 
-    const printed_z = try testing.allocator.dupeZ(u8, printed.data);
+    const printed_z = try testing.allocator.dupeSentinel(u8, printed.data, 0);
     defer testing.allocator.free(printed_z);
     var reparsed = try Parser.parse(testing.allocator, printed_z);
     defer reparsed.deinit();

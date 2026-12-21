@@ -305,17 +305,17 @@ pub fn lastRegisterFailure(self: *const PluginRuntime) RegisterFailure {
 }
 
 fn rejectAbi(self: *PluginRuntime, comptime fmt: []const u8, args: anytype) RegisterError {
-    const detail = std.fmt.allocPrint(self.arena.allocator(), fmt, args) catch return error.OutOfMemory;
+    const detail = self.arena.allocator().print(fmt, args) catch return error.OutOfMemory;
     self.last_register_failure = .{ .code = .plugin_abi_mismatch, .detail = detail };
     return error.Rejected;
 }
 fn rejectMissing(self: *PluginRuntime, comptime fmt: []const u8, args: anytype) RegisterError {
-    const detail = std.fmt.allocPrint(self.arena.allocator(), fmt, args) catch return error.OutOfMemory;
+    const detail = self.arena.allocator().print(fmt, args) catch return error.OutOfMemory;
     self.last_register_failure = .{ .code = .plugin_export_missing, .detail = detail };
     return error.Rejected;
 }
 fn rejectImport(self: *PluginRuntime, comptime fmt: []const u8, args: anytype) RegisterError {
-    const detail = std.fmt.allocPrint(self.arena.allocator(), fmt, args) catch return error.OutOfMemory;
+    const detail = self.arena.allocator().print(fmt, args) catch return error.OutOfMemory;
     self.last_register_failure = .{ .code = .plugin_import_forbidden, .detail = detail };
     return error.Rejected;
 }

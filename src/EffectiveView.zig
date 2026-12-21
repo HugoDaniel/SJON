@@ -205,7 +205,7 @@ fn astNodeToExprValue(
         .time => .{ .time = tree.timeOf(idx) },
         .string => .{ .string = try arena.dupe(u8, tree.stringText(idx)) },
         .keyword => blk: {
-            const si: Ast.StringIndex = @enumFromInt(tree.dataOf(idx).single);
+            const si: Ast.StringIndex = @fromBackingInt(@intCast(tree.dataOf(idx).single));
             break :blk .{ .keyword = try arena.dupe(u8, tree.stringSlice(si)) };
         },
         .symbol => .{ .keyword = try arena.dupe(u8, tree.symbolText(idx)) },

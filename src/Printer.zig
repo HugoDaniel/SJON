@@ -287,16 +287,16 @@ fn expandActual(
             try out.appendSlice(gpa, nu.unit);
         },
         .string => {
-            const si: StringIndex = @enumFromInt(ctx.tree.dataOf(node).single);
+            const si: StringIndex = @fromBackingInt(@intCast(ctx.tree.dataOf(node).single));
             try writeString(gpa, out, ctx.tree.stringSlice(si));
         },
         .keyword => {
-            const si: StringIndex = @enumFromInt(ctx.tree.dataOf(node).single);
+            const si: StringIndex = @fromBackingInt(@intCast(ctx.tree.dataOf(node).single));
             try out.append(gpa, ':');
             try out.appendSlice(gpa, ctx.tree.stringSlice(si));
         },
         .symbol => {
-            const si: StringIndex = @enumFromInt(ctx.tree.dataOf(node).single);
+            const si: StringIndex = @fromBackingInt(@intCast(ctx.tree.dataOf(node).single));
             try out.appendSlice(gpa, ctx.tree.stringSlice(si));
         },
         .boolean_true => try out.appendSlice(gpa, "true"),
@@ -509,15 +509,15 @@ fn computeLengths(
                     break :blk numberLen(nu.value) + lenU32(nu.unit);
                 },
                 .string => blk: {
-                    const si: StringIndex = @enumFromInt(tree.dataOf(top.node).single);
+                    const si: StringIndex = @fromBackingInt(@intCast(tree.dataOf(top.node).single));
                     break :blk stringLen(tree.stringSlice(si));
                 },
                 .keyword => blk: {
-                    const si: StringIndex = @enumFromInt(tree.dataOf(top.node).single);
+                    const si: StringIndex = @fromBackingInt(@intCast(tree.dataOf(top.node).single));
                     break :blk 1 + lenU32(tree.stringSlice(si));
                 },
                 .symbol => blk: {
-                    const si: StringIndex = @enumFromInt(tree.dataOf(top.node).single);
+                    const si: StringIndex = @fromBackingInt(@intCast(tree.dataOf(top.node).single));
                     break :blk lenU32(tree.stringSlice(si));
                 },
                 .boolean_true => 4,
@@ -874,7 +874,7 @@ test "lossless idempotence with unit numbers under reparse" {
     ;
     const once = try printSourceOpts(src, .{ .mode = .full });
     defer once.deinit();
-    const once_z = try testing.allocator.dupeZ(u8, once.data);
+    const once_z = try testing.allocator.dupeSentinel(u8, once.data, 0);
     defer testing.allocator.free(once_z);
     const twice = try printSourceOpts(once_z, .{ .mode = .full });
     defer twice.deinit();
@@ -1022,7 +1022,7 @@ test "scene fixture canonical print is idempotent" {
     const once = try printSource(src);
     defer once.deinit();
 
-    const once_z = try testing.allocator.dupeZ(u8, once.data);
+    const once_z = try testing.allocator.dupeSentinel(u8, once.data, 0);
     defer testing.allocator.free(once_z);
 
     const twice = try printSource(once_z);
@@ -1176,7 +1176,7 @@ test "lossless print is idempotent through reparse" {
     const once = try printSourceOpts(src, .{ .mode = .full });
     defer once.deinit();
 
-    const once_z = try testing.allocator.dupeZ(u8, once.data);
+    const once_z = try testing.allocator.dupeSentinel(u8, once.data, 0);
     defer testing.allocator.free(once_z);
 
     const twice = try printSourceOpts(once_z, .{ .mode = .full });
@@ -1263,8 +1263,9 @@ test "string: long content does not affect length pre-pass byte budget" {
     // ~67-byte content (60 `x`s + `\"end`) on a string atom. The printer
     // must size the buffer correctly via stringLen (no truncation, no
     // overrun) — the requoted output preserves the embedded quote escape.
-    const long_src = "\"" ++ ("x" ** 60) ++ "\\\"end\"";
-    try expectPrint(long_src, "\"" ++ ("x" ** 60) ++ "\\\"end\"\n");
+    const xs: [60]u8 = @splat('x');
+    const long_src = "\"" ++ xs ++ "\\\"end\"";
+    try expectPrint(long_src, "\"" ++ xs ++ "\\\"end\"\n");
 }
 
 test "number: integer-valued floats elide decimals" {
@@ -1451,7 +1452,7 @@ test "round-trip is stable across modes for canonical input" {
     inline for (&[_]Ast.Mode{ .canonical, .compact, .full }) |mode| {
         const once = try printSourceOpts(src, .{ .mode = mode });
         defer once.deinit();
-        const once_z = try testing.allocator.dupeZ(u8, once.data);
+        const once_z = try testing.allocator.dupeSentinel(u8, once.data, 0);
         defer testing.allocator.free(once_z);
         const twice = try printSourceOpts(once_z, .{ .mode = mode });
         defer twice.deinit();
@@ -1584,7 +1585,7 @@ test "round-trip stable at wrap_at extremes (0 and maxInt)" {
     inline for (&[_]u16{ 0, std.math.maxInt(u16) }) |wrap_at| {
         const once = try printSourceOpts(src, .{ .wrap_at = wrap_at });
         defer once.deinit();
-        const once_z = try testing.allocator.dupeZ(u8, once.data);
+        const once_z = try testing.allocator.dupeSentinel(u8, once.data, 0);
         defer testing.allocator.free(once_z);
         const twice = try printSourceOpts(once_z, .{ .wrap_at = wrap_at });
         defer twice.deinit();
@@ -1633,7 +1634,7 @@ test "every value-kind atom: print → parse → print is byte-equal (canonical 
     inline for (cases) |src| {
         const once = try printSource(src);
         defer once.deinit();
-        const once_z = try testing.allocator.dupeZ(u8, once.data);
+        const once_z = try testing.allocator.dupeSentinel(u8, once.data, 0);
         defer testing.allocator.free(once_z);
         const twice = try printSource(once_z);
         defer twice.deinit();
@@ -1665,7 +1666,7 @@ test "lossless: comment between form head and first child attaches as child's le
     try testing.expect(std.mem.indexOf(u8, out.data, ":bpm 130") != null);
 
     // Re-parse the lossless output and re-print: must be byte-equal.
-    const out_z = try testing.allocator.dupeZ(u8, out.data);
+    const out_z = try testing.allocator.dupeSentinel(u8, out.data, 0);
     defer testing.allocator.free(out_z);
     var reparsed = try Parser.parse(testing.allocator, out_z);
     defer reparsed.deinit();
@@ -1686,7 +1687,7 @@ test "numbers: a float whose decimal expansion exceeds 64 characters prints and 
         defer printed.deinit();
         try testing.expect(printed.data.len > 64);
 
-        const printed_z = try testing.allocator.dupeZ(u8, printed.data);
+        const printed_z = try testing.allocator.dupeSentinel(u8, printed.data, 0);
         defer testing.allocator.free(printed_z);
         var back = try Parser.parse(testing.allocator, printed_z);
         defer back.deinit();

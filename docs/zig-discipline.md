@@ -1,6 +1,6 @@
 # Zig discipline — adding a new module
 
-This is the short checklist for any new `src/<Module>.zig`. The conventions are distilled from TigerBeetle, Mach, and the 0.16 stdlib, pruned to the subset SJON actively enforces. `src/root.zig`'s `//!` header captures the "what is already true" reference; this file is the "what to do when writing new code" handbook.
+This is the short checklist for any new `src/<Module>.zig`. The conventions are distilled from TigerBeetle, Mach, and the 0.17 stdlib, pruned to the subset SJON actively enforces. `src/root.zig`'s `//!` header captures the "what is already true" reference; this file is the "what to do when writing new code" handbook.
 
 ## Module skeleton
 
@@ -49,7 +49,7 @@ errdefer arena.deinit();
 return .{ .arena = arena, .data = … };
 ```
 
-## Containers (Zig 0.16)
+## Containers (Zig 0.17)
 
 ```zig
 var list: std.ArrayList(T) = .empty;

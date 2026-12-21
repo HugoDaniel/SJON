@@ -942,7 +942,7 @@ pub const Diagnostic = struct {
         comptime fmt: []const u8,
         args: anytype,
     ) Allocator.Error!void {
-        const message = try std.fmt.allocPrint(gpa, fmt, args);
+        const message = try gpa.print(fmt, args);
         errdefer gpa.free(message);
 
         const path = try gpa.alloc([]const u8, proto.path_parts.len);
@@ -1017,10 +1017,10 @@ pub const NodeIndex = enum(u32) {
 
     pub inline fn from(i: u32) NodeIndex {
         std.debug.assert(i != std.math.maxInt(u32));
-        return @enumFromInt(i);
+        return @fromBackingInt(@intCast(i));
     }
     pub inline fn raw(self: NodeIndex) u32 {
-        return @intFromEnum(self);
+        return @backingInt(self);
     }
     pub inline fn isValid(self: NodeIndex) bool {
         return self != .invalid;
@@ -1034,10 +1034,10 @@ pub const StringIndex = enum(u32) {
 
     pub inline fn from(i: u32) StringIndex {
         std.debug.assert(i != std.math.maxInt(u32));
-        return @enumFromInt(i);
+        return @fromBackingInt(@intCast(i));
     }
     pub inline fn raw(self: StringIndex) u32 {
-        return @intFromEnum(self);
+        return @backingInt(self);
     }
     pub inline fn isValid(self: StringIndex) bool {
         return self != .invalid;
@@ -1052,10 +1052,10 @@ pub const ExtraIndex = enum(u32) {
 
     pub inline fn from(i: u32) ExtraIndex {
         std.debug.assert(i != std.math.maxInt(u32));
-        return @enumFromInt(i);
+        return @fromBackingInt(@intCast(i));
     }
     pub inline fn raw(self: ExtraIndex) u32 {
-        return @intFromEnum(self);
+        return @backingInt(self);
     }
 };
 
@@ -1356,9 +1356,9 @@ pub const Tree = struct {
     pub fn formHeader(self: *const Tree, idx: NodeIndex) FormHeader {
         std.debug.assert(self.tagOf(idx) == .form);
         const hdr = self.dataOf(idx).single;
-        const head_idx: StringIndex = @enumFromInt(self.extra_data[hdr]);
+        const head_idx: StringIndex = @fromBackingInt(@intCast(self.extra_data[hdr]));
         const ns_raw: u32 = self.extra_data[hdr + 1];
-        const ns_idx: StringIndex = @enumFromInt(ns_raw);
+        const ns_idx: StringIndex = @fromBackingInt(@intCast(ns_raw));
         const head_span = Span{
             .start = self.extra_data[hdr + 2],
             .end = self.extra_data[hdr + 3],
@@ -1383,8 +1383,8 @@ pub const Tree = struct {
     pub fn kvpairHeader(self: *const Tree, idx: NodeIndex) KvPairHeader {
         std.debug.assert(self.tagOf(idx) == .kvpair);
         const hdr = self.dataOf(idx).single;
-        const key_idx: StringIndex = @enumFromInt(self.extra_data[hdr]);
-        const value_idx: NodeIndex = @enumFromInt(self.extra_data[hdr + 1]);
+        const key_idx: StringIndex = @fromBackingInt(@intCast(self.extra_data[hdr]));
+        const value_idx: NodeIndex = @fromBackingInt(@intCast(self.extra_data[hdr + 1]));
         return .{
             .key = self.stringSlice(key_idx),
             .value = value_idx,
@@ -1478,7 +1478,7 @@ pub const Tree = struct {
         const lo: u64 = self.extra_data[hdr];
         const hi: u64 = self.extra_data[hdr + 1];
         const bits: u64 = lo | (hi << 32);
-        const unit_idx: StringIndex = @enumFromInt(self.extra_data[hdr + 2]);
+        const unit_idx: StringIndex = @fromBackingInt(@intCast(self.extra_data[hdr + 2]));
         const unit = self.stringSlice(unit_idx);
         std.debug.assert(unit.len > 0);
         return .{ .value = @bitCast(bits), .unit = unit };
@@ -1522,7 +1522,7 @@ pub const Tree = struct {
     /// Borrowed text of a `Tag.symbol` node (lifetime: `Tree`).
     pub fn symbolText(self: *const Tree, idx: NodeIndex) []const u8 {
         std.debug.assert(self.tagOf(idx) == .symbol);
-        const si: StringIndex = @enumFromInt(self.dataOf(idx).single);
+        const si: StringIndex = @fromBackingInt(@intCast(self.dataOf(idx).single));
         return self.stringSlice(si);
     }
 
@@ -1530,14 +1530,14 @@ pub const Tree = struct {
     /// Returns the keyword name without the leading `:`.
     pub fn keywordText(self: *const Tree, idx: NodeIndex) []const u8 {
         std.debug.assert(self.tagOf(idx) == .keyword);
-        const si: StringIndex = @enumFromInt(self.dataOf(idx).single);
+        const si: StringIndex = @fromBackingInt(@intCast(self.dataOf(idx).single));
         return self.stringSlice(si);
     }
 
     /// Borrowed text of a `Tag.string` node (lifetime: `Tree`).
     pub fn stringText(self: *const Tree, idx: NodeIndex) []const u8 {
         std.debug.assert(self.tagOf(idx) == .string);
-        const si: StringIndex = @enumFromInt(self.dataOf(idx).single);
+        const si: StringIndex = @fromBackingInt(@intCast(self.dataOf(idx).single));
         return self.stringSlice(si);
     }
 
@@ -2025,7 +2025,7 @@ pub const TreeBuilder = struct {
                 break :blk try self.appendNumberWithUnit(nu.value, nu.unit, span);
             },
             .string, .keyword, .symbol => blk: {
-                const src_si: StringIndex = @enumFromInt(src_tree.dataOf(src_idx).single);
+                const src_si: StringIndex = @fromBackingInt(@intCast(src_tree.dataOf(src_idx).single));
                 const new_si = try self.addString(src_tree.stringSlice(src_si));
                 break :blk try self.appendNode(.{
                     .tag = tag,
@@ -2295,8 +2295,9 @@ test "Tag.isNumber: exhaustive classification pin" {
     // The switch below has no `else`, so a future Tag variant is a compile
     // error HERE until it is explicitly classified numeric or not — the one
     // site to update when the enum grows. Keep in lockstep with isNumber.
-    inline for (std.meta.fields(Tag)) |f| {
-        const tag: Tag = @enumFromInt(f.value);
+    const info = @typeInfo(Tag).@"enum";
+    inline for (info.field_names) |field_name| {
+        const tag: Tag = @field(Tag, field_name);
         const want = switch (tag) {
             .number, .number_i64, .number_u64 => true,
             .number_with_unit,
@@ -2335,7 +2336,7 @@ test "Tree: parser interns repeated unit strings" {
 test "Tree: numberWithUnitOf asserts on wrong tag" {
     // Negative-space test: calling on a plain integer node trips the
     // debug assert. Skip in release where assert is disabled.
-    if (@import("builtin").mode != .Debug) return;
+    if (@import("builtin").mode != .debug) return;
     // We can't easily test panics without process isolation. Pin only
     // the tagOf precondition to document the invariant. The literal
     // `42` parses to `.number_i64` now.

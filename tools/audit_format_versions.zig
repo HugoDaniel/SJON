@@ -78,11 +78,11 @@ const Fact = struct {
 /// won't compile. Reflection keeps this pinned to the real field.
 fn schemaExportVersion() u64 {
     return comptime blk: {
-        for (@typeInfo(sjon.SchemaExport.Model.Model).@"struct".fields) |f| {
-            if (std.mem.eql(u8, f.name, "version")) {
-                const dv = f.default_value_ptr orelse
+        const info = @typeInfo(sjon.SchemaExport.Model.Model).@"struct";
+        for (info.field_names, info.field_types, info.field_attrs) |field_name, FieldType, attrs| {
+            if (std.mem.eql(u8, field_name, "version")) {
+                break :blk attrs.defaultValue(FieldType) orelse
                     @compileError("SchemaExport.Model.version lost its default");
-                break :blk @as(*const f.type, @ptrCast(@alignCast(dv))).*;
             }
         }
         @compileError("SchemaExport.Model has no `version` field");

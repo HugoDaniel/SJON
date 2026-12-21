@@ -124,8 +124,7 @@ fn hintsForPluginHashMismatch(ctx: Context) Allocator.Error![]const Hint {
     if (ctx.actual_hash) |actual| {
         hints[1] = .{
             .kind = .hint,
-            .body = try std.fmt.allocPrint(
-                ctx.arena,
+            .body = try ctx.arena.print(
                 "Replace the pin with `sha256-{s}` if the new bytes are intentional.",
                 .{actual},
             ),
@@ -155,7 +154,7 @@ fn hintsForUnknownForm(ctx: Context) Allocator.Error![]const Hint {
     const hints = try ctx.arena.alloc(Hint, 1);
     hints[0] = .{
         .kind = .note,
-        .body = try std.fmt.allocPrint(ctx.arena, "Did you mean `{s}`?", .{suggestions[0].name}),
+        .body = try ctx.arena.print("Did you mean `{s}`?", .{suggestions[0].name}),
         .replacement = suggestions[0].name,
     };
     return hints;
@@ -203,9 +202,9 @@ fn suggestNearestKey(ctx: Context) Allocator.Error!?Hint {
     if (suggestions.len == 0) return null;
     return .{
         .kind = .note,
-        .body = try std.fmt.allocPrint(ctx.arena, "Did you mean `:{s}`?", .{suggestions[0].name}),
+        .body = try ctx.arena.print("Did you mean `:{s}`?", .{suggestions[0].name}),
         // The span covers the offending `:key` token, colon included.
-        .replacement = try std.fmt.allocPrint(ctx.arena, ":{s}", .{suggestions[0].name}),
+        .replacement = try ctx.arena.print(":{s}", .{suggestions[0].name}),
     };
 }
 

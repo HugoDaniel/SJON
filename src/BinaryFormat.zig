@@ -529,8 +529,8 @@ pub fn tagFromByte(b: u8) Error!Tag {
 /// a single source.
 pub fn childTagFromByte(b: u8) Error!ChildTag {
     return switch (b) {
-        @intFromEnum(ChildTag.positional) => .positional,
-        @intFromEnum(ChildTag.keyword) => .keyword,
+        @backingInt(ChildTag.positional) => .positional,
+        @backingInt(ChildTag.keyword) => .keyword,
         else => error.InvalidTag,
     };
 }

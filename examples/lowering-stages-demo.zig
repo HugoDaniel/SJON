@@ -117,16 +117,18 @@ fn numberAt(input: *const Lowering.LoweringInput, form: Ast.NodeIndex, key: []co
 }
 
 /// Every declared key with a symbol or number effective value, as
-/// emitted kvpairs. Anything else is skipped: this is a demo hook, and
-/// the two acts that use it only carry names and counts.
+/// emitted kvpairs carrying an authored origin for the value node in
+/// this layer's input tree. Anything else is skipped: this is a demo
+/// hook, and the two acts that use it only carry names and counts.
 fn copyDeclaredKeys(arena: Allocator, input: *const Lowering.LoweringInput) Allocator.Error![]const Lowering.EmittedKvpair {
     var kvs: std.ArrayList(Lowering.EmittedKvpair) = .empty;
+    const tree = input.view.tree;
     for (input.form_spec.keys) |key| {
         const ev = input.view.getEffectiveValue(input.form_idx, key.name) orelse continue;
         const value: Lowering.EmittedValue = switch (ev) {
-            .author => |idx| switch (input.view.tree.tagOf(idx)) {
-                .symbol => .{ .symbol = try arena.dupe(u8, input.view.tree.symbolText(idx)) },
-                .number, .number_i64, .number_u64 => .{ .number = input.view.tree.numberOf(idx) },
+            .author => |idx| switch (tree.tagOf(idx)) {
+                .symbol => .{ .symbol = try arena.dupe(u8, tree.symbolText(idx)) },
+                .number, .number_i64, .number_u64 => .{ .number = tree.numberOf(idx) },
                 else => continue,
             },
             // A symbol default lands as a keyword: `Expr.Value` has no
@@ -137,7 +139,22 @@ fn copyDeclaredKeys(arena: Allocator, input: *const Lowering.LoweringInput) Allo
                 else => continue,
             },
         };
-        try kvs.append(arena, .{ .key = try arena.dupe(u8, key.name), .value = value });
+        var origins: std.ArrayList(Lowering.FieldOrigin) = .empty;
+        switch (ev) {
+            // The authored value node in this layer's input tree is what
+            // this field came from. A default is data, not authored bytes,
+            // so it carries no origin claim.
+            .author => |idx| try origins.append(arena, .{ .authored = .{
+                .span = tree.spanOf(idx),
+                .key = try arena.dupe(u8, key.name),
+            } }),
+            .default => {},
+        }
+        try kvs.append(arena, .{
+            .key = try arena.dupe(u8, key.name),
+            .value = value,
+            .origin = try origins.toOwnedSlice(arena),
+        });
     }
     return kvs.toOwnedSlice(arena);
 }
@@ -290,7 +307,7 @@ pub fn main() !void {
         printDiagnostics(&r);
         std.debug.print("  layers: {d}\n", .{r.lowering_stages.len});
         for (r.lowering_stages, 0..) |stage, i| {
-            const label = try std.fmt.allocPrint(gpa, "layer {d}", .{i});
+            const label = try gpa.print("layer {d}", .{i});
             try printTree(gpa, label, stage.tree);
         }
 
@@ -308,6 +325,32 @@ pub fn main() !void {
                 hop.hook_id,
                 hop.lowered_tree.formHeader(hop.lowered_form_idx).head,
             });
+        }
+
+        // Field-grain origins on the terminal form's entry. An authored
+        // span names the input key it came from and the span it answers
+        // against — its own layer's input tree; synthetic says there are
+        // no authored bytes to show.
+        if (r.lowering_provenance.lookup(lowered.root[0])) |terminal_entry| {
+            std.debug.print("  field origins for the terminal `{s}`:\n", .{lowered.formHeader(lowered.root[0]).head});
+            for (terminal_entry.fields) |field| {
+                std.debug.print("    :{s}", .{field.key});
+                if (field.origins.len == 0) std.debug.print(" (no claim)", .{});
+                for (field.origins, 0..) |origin, oi| {
+                    const sep: []const u8 = if (oi == 0) " " else " + ";
+                    switch (origin) {
+                        .authored => |a| {
+                            if (a.key) |key| {
+                                std.debug.print("{s}authored `:{s}` span {d}..{d}", .{ sep, key, a.span.start, a.span.end });
+                            } else {
+                                std.debug.print("{s}authored span {d}..{d}", .{ sep, a.span.start, a.span.end });
+                            }
+                        },
+                        .synthetic => std.debug.print("{s}synthetic", .{sep}),
+                    }
+                }
+                std.debug.print("\n", .{});
+            }
         }
 
         // Eject. The verb is the authored `(paint …)`; what it wrote is

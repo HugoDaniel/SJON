@@ -409,7 +409,7 @@ pub const Registry = struct {
         try self.rememberMarkerDir(root_path);
         if (!has_project or has_config) return;
 
-        const id = try std.fmt.allocPrint(a, "legacy:{s}", .{project_path});
+        const id = try a.print("legacy:{s}", .{project_path});
         if (self.contextById(id) != null) return;
 
         try self.reserveNewContext();
@@ -1265,7 +1265,7 @@ pub const Registry = struct {
         self: *Registry,
         block: MarkerBlock,
     ) Allocator.Error!*Context {
-        const id = try std.fmt.allocPrint(self.meta_arena.allocator(), "marker-deleted:{s}", .{block.path});
+        const id = try self.meta_arena.allocator().print("marker-deleted:{s}", .{block.path});
         if (self.contextById(id)) |existing| return existing;
 
         try self.reserveNewContext();
@@ -1504,7 +1504,7 @@ pub const Registry = struct {
                 if (selection.project_path) |project_path| {
                     const marker_dir = selection.marker_dir orelse
                         std.fs.path.dirname(project_path) orelse ".";
-                    const id = try std.fmt.allocPrint(a, "legacy:{s}", .{project_path});
+                    const id = try a.print("legacy:{s}", .{project_path});
                     if (self.contextById(id)) |existing| {
                         return .{ .context = existing, .created = false };
                     }
@@ -1528,8 +1528,7 @@ pub const Registry = struct {
                 const config = &selection.config.?;
                 const bundle_index = selection.matching_bundles[0];
                 const bundle = &config.bundles[bundle_index];
-                const baseline_id = try std.fmt.allocPrint(
-                    a,
+                const baseline_id = try a.print(
                     "bundle:{s}:{s}",
                     .{ config.path, bundle.name },
                 );
@@ -1572,8 +1571,7 @@ pub const Registry = struct {
             },
             .conflict => {
                 const config = &selection.config.?;
-                const id = try std.fmt.allocPrint(
-                    a,
+                const id = try a.print(
                     "conflict:{s}:{s}",
                     .{ config.path, document_path },
                 );
@@ -1612,7 +1610,7 @@ pub const Registry = struct {
             },
             .config_failure => {
                 const config = &selection.config.?;
-                const id = try std.fmt.allocPrint(a, "config-failure:{s}", .{config.path});
+                const id = try a.print("config-failure:{s}", .{config.path});
                 if (self.contextById(id)) |existing| {
                     return .{ .context = existing, .created = false };
                 }
@@ -1657,7 +1655,7 @@ pub const Registry = struct {
         const compiled = if (baseline.compiled) |*value| value else return null;
         const preloaded = if (compiled.preloaded) |*value| value else return null;
 
-        const source = try scratch.dupeZ(u8, text);
+        const source = try scratch.dupeSentinel(u8, text, 0);
         const project_file = try self.applicableProjectFile(marker_dir, scratch);
 
         const prepared = try self.gpa.create(Host.PreparedSchema);
@@ -1704,8 +1702,7 @@ pub const Registry = struct {
         const owned = preparation orelse
             return .{ .context = baseline, .created = false };
 
-        const id = try std.fmt.allocPrint(
-            scratch,
+        const id = try scratch.print(
             "declaration:{s}:{s}",
             .{ baseline.id, document_path },
         );
@@ -1821,7 +1818,7 @@ pub const Registry = struct {
         text: []const u8,
         scratch: Allocator,
     ) Allocator.Error!ResolvedContext {
-        const id = try std.fmt.allocPrint(scratch, "source:{s}", .{document_path});
+        const id = try scratch.print("source:{s}", .{document_path});
         if (self.contextById(id)) |existing| {
             return .{ .context = existing, .created = false };
         }
@@ -1834,7 +1831,7 @@ pub const Registry = struct {
             self.gpa.destroy(config);
         };
         if (isConfigMarker(document_path)) {
-            const source_z = try scratch.dupeZ(u8, text);
+            const source_z = try scratch.dupeSentinel(u8, text, 0);
             const config = try self.gpa.create(editor_config.Config);
             errdefer self.gpa.destroy(config);
             config.* = try editor_config.parse(self.gpa, document_path, source_z);
@@ -2563,8 +2560,7 @@ fn bundleDiagnostics(
     out[0] = .{
         .code = codes.bundle_unavailable,
         .severity = .err,
-        .message = try std.fmt.allocPrint(
-            arena,
+        .message = try arena.print(
             "editor schema bundle `{s}` is unavailable; schema-dependent results are suppressed",
             .{bundle.name},
         ),
@@ -2632,8 +2628,7 @@ fn configFailureDiagnostics(
     out[0] = .{
         .code = codes.bundle_unavailable,
         .severity = .err,
-        .message = try std.fmt.allocPrint(
-            arena,
+        .message = try arena.print(
             "editor configuration `{s}` is invalid; schema-dependent results are suppressed",
             .{config.path},
         ),
@@ -2697,8 +2692,7 @@ fn writePlugin(
     name: []const u8,
     form: []const u8,
 ) !void {
-    const source = try std.fmt.allocPrintSentinel(
-        testing.allocator,
+    const source = try testing.allocator.printSentinel(
         "(plugin :name {s} :version \"1.0.0\" (form :name {s} :open true))",
         .{ name, form },
         0,
@@ -2715,8 +2709,7 @@ fn writeCrossRefPlugin(
     sub_path: []const u8,
     name: []const u8,
 ) !void {
-    const source = try std.fmt.allocPrintSentinel(
-        testing.allocator,
+    const source = try testing.allocator.printSentinel(
         "(plugin :name {s} :version \"1.0.0\"\n" ++
             "  (value-kind :name phrase-name :underlying symbol :cross-ref (cross-ref :target phrase))\n" ++
             "  (form :name phrase (key :name name :type symbol :optional false)))\n",
@@ -4118,12 +4111,12 @@ test "declaration contexts: teardown reads only live contexts after a rebuild" {
     // silently hides any teardown read of a released context: the fault
     // only armed once growing `Validator.CrossRefIndex` redistributed
     // sibling allocations across size classes so a released declaration's
-    // bucket page held no other live slot at teardown — DebugAllocator
+    // bucket page held no other live slot at teardown — SafeAllocator
     // unmaps such a page. This page-sized allocator gives every
     // Context-sized allocation its own page, so any teardown reread of a
     // released context faults deterministically — at any struct size, not
     // only past the redistribution point.
-    var strict_state: std.heap.DebugAllocator(.{ .page_size = 4 * 1024 }) = .init;
+    var strict_state: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{ .bucket_size_log2 = 12 });
     const strict = strict_state.allocator();
 
     var roots = try discovery.initializationRoots(
@@ -4150,7 +4143,7 @@ test "declaration contexts: teardown reads only live contexts after a rebuild" {
     try testing.expectEqualStrings(first.context_id, rebuilt.context_id);
 
     registry.deinit();
-    try testing.expectEqual(std.heap.Check.ok, strict_state.deinit());
+    try testing.expectEqual(@as(usize, 0), strict_state.deinit());
 }
 
 test "declaration contexts: every edit rebuilds preparation and current parse diagnostics" {

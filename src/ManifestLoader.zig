@@ -1167,8 +1167,7 @@ fn resolveExclusiveGroups(
             // "same key in two groups" check.
             for (ba.keys) |kn| {
                 if (indexOfKeyName(keys, kn) == null) {
-                    const msg = try std.fmt.allocPrint(
-                        a,
+                    const msg = try a.print(
                         "exclusive-group alt names `{s}` but no such key is declared",
                         .{kn},
                     );
@@ -1176,8 +1175,7 @@ fn resolveExclusiveGroups(
                 }
                 if (discriminant_name) |dn| {
                     if (std.mem.eql(u8, dn, kn)) {
-                        const msg = try std.fmt.allocPrint(
-                            a,
+                        const msg = try a.print(
                             "exclusive-group must not name discriminant `:{s}`",
                             .{dn},
                         );
@@ -1192,8 +1190,7 @@ fn resolveExclusiveGroups(
                 if (gop.found_existing and !in_group_gop.found_existing) {
                     // Reuse across groups keeps the existing code; the
                     // in-group case is the new bundle-collision diagnostic.
-                    const msg = try std.fmt.allocPrint(
-                        a,
+                    const msg = try a.print(
                         "key `{s}` appears in more than one exclusive-group",
                         .{kn},
                     );
@@ -1227,14 +1224,12 @@ fn emitExclusiveInvalid(
     reason: []const u8,
 ) Error!void {
     const message = if (variant_when) |w|
-        try std.fmt.allocPrint(
-            a,
+        try a.print(
             "form `{s}` (variant `:when {s}`): {s}",
             .{ form_name, w, reason },
         )
     else
-        try std.fmt.allocPrint(
-            a,
+        try a.print(
             "form `{s}`: {s}",
             .{ form_name, reason },
         );
@@ -1273,8 +1268,7 @@ fn emitExclusiveBundleCollision(
     variant_when: ?[]const u8,
     key_name: []const u8,
 ) Error!void {
-    const reason = try std.fmt.allocPrint(
-        a,
+    const reason = try a.print(
         "key `{s}` appears in more than one alt of the same exclusive-group",
         .{key_name},
     );
@@ -1783,8 +1777,7 @@ fn emitNumericOutOfRange(
     bound_max: u64,
     value: f64,
 ) Error!void {
-    const message = try std.fmt.allocPrint(
-        a,
+    const message = try a.print(
         "`:{s}` requires a non-negative integer ≤ {d}, got {d}",
         .{ field, bound_max, value },
     );
@@ -1863,7 +1856,7 @@ fn emitDiagSev(
 ) Error!void {
     try diags.append(a, .{
         .span = span,
-        .message = try std.fmt.allocPrint(a, fmt, args),
+        .message = try a.print(fmt, args),
         .severity = severity,
         .code = code,
         .path = try buildPath(a, path_parts),
@@ -3235,7 +3228,7 @@ fn parseMemberName(
             const nv = tree.numberWithUnitOf(idx);
             const key = Spelling.keyOf(nv.value) orelse {
                 try emitDiag(a, diags, .invalid_manifest, tree.spanOf(idx), &.{ kind_name, "members" }, "value-kind `{s}` member spelling `{d}{s}` needs a whole non-negative magnitude at or below {d}", .{ kind_name, nv.value, nv.unit, Spelling.MAX_SPELLING_VALUE });
-                return .{ .name = try std.fmt.allocPrint(a, "{d}{s}", .{ nv.value, nv.unit }) };
+                return .{ .name = try a.print("{d}{s}", .{ nv.value, nv.unit }) };
             };
             return .{
                 .name = try Spelling.canonical(a, key, nv.unit),
@@ -3259,9 +3252,9 @@ fn parseMemberName(
 /// through f64.
 fn renderUnitlessNumber(a: Allocator, tree: *const Ast.Tree, idx: Ast.NodeIndex) Error![]const u8 {
     return switch (tree.tagOf(idx)) {
-        .number_i64 => try std.fmt.allocPrint(a, "{d}", .{tree.numberI64Of(idx)}),
-        .number_u64 => try std.fmt.allocPrint(a, "{d}", .{tree.numberU64Of(idx)}),
-        .number => try std.fmt.allocPrint(a, "{d}", .{tree.numberOf(idx)}),
+        .number_i64 => try a.print("{d}", .{tree.numberI64Of(idx)}),
+        .number_u64 => try a.print("{d}", .{tree.numberU64Of(idx)}),
+        .number => try a.print("{d}", .{tree.numberOf(idx)}),
         else => unreachable, // caller gated on the unitless numeric tags
     };
 }

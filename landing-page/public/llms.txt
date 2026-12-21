@@ -94,6 +94,9 @@ string and **neither repairable at the reference**:
 Either way the member set is unknown, so references into it are reported as
 neither valid nor invalid. Silence there is the design, not a missed check.
 
+A host reports each declared name as an identity keyed by
+`(registry, scope, symbol)`, so a tool can keep its place across an edit.
+
 ## Two rules that read like bugs
 
 - **Opaque slots.** A key declared `:walk-opaque true` is typed and not
@@ -112,6 +115,9 @@ neither valid nor invalid. Silence there is the design, not a missed check.
 ```
 1. Write the .sjon document.
 2. sjon validate FILE --format=json --no-project
+   Manifest in its own file: sjon validate --against MANIFEST FILE
+   composes MANIFEST, one newline, then FILE with no project discovery;
+   so a FILE span shifts by MANIFEST's byte length + 1.
 3. diagnostics == [] and exit 0  →  done.
 4. Else take the FIRST diagnostic and repair by its `code` and `path`:
      code = what rule broke   (stable across hosts; match on THIS)

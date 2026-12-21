@@ -75,9 +75,10 @@ pub fn main(init: std.process.Init) !void {
     // backwards branches" pointing into `basic_server.zig`.
     comptime {
         @setEvalBranchQuota(20_000);
-        for (std.meta.declarations(Server)) |decl| {
-            _ = lsp.isRequestMethod(decl.name);
-            _ = lsp.isNotificationMethod(decl.name);
+        // 0.17: std.meta.declarations yields the names directly.
+        for (std.meta.declarations(Server)) |decl_name| {
+            _ = lsp.isRequestMethod(decl_name);
+            _ = lsp.isNotificationMethod(decl_name);
         }
     }
 
@@ -279,7 +280,7 @@ pub const Server = struct {
 
         const server_capabilities = serverCapabilities(self.offset_encoding);
 
-        if (@import("builtin").mode == .Debug) {
+        if (@import("builtin").mode == .debug) {
             lsp.basic_server.validateServerCapabilities(Server, server_capabilities);
         }
 
@@ -835,7 +836,9 @@ pub const Server = struct {
                 else
                     null,
                 .source = if (std.mem.startsWith(u8, d.code, "sjon-lsp/")) "sjon-lsp" else "sjon",
-                .message = d.message,
+                // 3.18: `message` is `string | MarkupContent`; SJON always
+                // ships plain strings (markdownMessageSupport is not asked for).
+                .message = .{ .string = d.message },
                 .tags = try self.diagnosticTags(arena, d.tags),
                 .relatedInformation = if (self.client_related_information)
                     try self.relatedInformation(arena, d.related)
@@ -928,7 +931,8 @@ pub const Server = struct {
                     existing.range.end.character != candidate.range.end.character or
                     existing.severity != candidate.severity or
                     !std.mem.eql(u8, existing.source orelse "", candidate.source orelse "") or
-                    !std.mem.eql(u8, existing.message, candidate.message))
+                    !(existing.message == .string and candidate.message == .string and
+                        std.mem.eql(u8, existing.message.string, candidate.message.string)))
                 {
                     continue;
                 }
@@ -962,7 +966,7 @@ pub const Server = struct {
                 .code = .{ .string = d.code },
                 .codeDescription = null,
                 .source = "sjon-lsp",
-                .message = d.message,
+                .message = .{ .string = d.message },
                 .tags = null,
                 .relatedInformation = if (self.client_related_information)
                     try self.editorRelatedInformation(arena, d.related)
@@ -1489,7 +1493,7 @@ pub const Server = struct {
                 .range = .{ .start = start, .end = end },
                 // `Highlight.Kind` mirrors `DocumentHighlightKind`'s wire
                 // values, so the tag converts by number, not by table.
-                .kind = @enumFromInt(@intFromEnum(hl.kind)),
+                .kind = @fromBackingInt(@backingInt(hl.kind)),
             };
         }
         return out;
@@ -1647,7 +1651,7 @@ pub const Server = struct {
             const lsp_tags: ?[]const lsp.types.completion.Item.Tag = blk: {
                 if (it.tags.len == 0) break :blk null;
                 const dst = try arena.alloc(lsp.types.completion.Item.Tag, it.tags.len);
-                for (it.tags, 0..) |t, ti| dst[ti] = @enumFromInt(@intFromEnum(t));
+                for (it.tags, 0..) |t, ti| dst[ti] = @fromBackingInt(@backingInt(t));
                 break :blk dst;
             };
             // `commitCharacters` is `?[]const []const u8` — one byte per
@@ -1660,7 +1664,7 @@ pub const Server = struct {
             };
             out[i] = .{
                 .label = it.label,
-                .kind = @enumFromInt(@intFromEnum(it.kind)),
+                .kind = @fromBackingInt(@backingInt(it.kind)),
                 .detail = if (it.detail.len > 0) it.detail else null,
                 .documentation = if (it.documentation.len > 0)
                     .{ .string = it.documentation }
@@ -1668,7 +1672,7 @@ pub const Server = struct {
                     null,
                 .insertText = it.insert_text,
                 .insertTextFormat = if (it.insert_text != null)
-                    @as(lsp.types.InsertTextFormat, @enumFromInt(@intFromEnum(it.insert_text_format)))
+                    @as(lsp.types.InsertTextFormat, @fromBackingInt(@backingInt(it.insert_text_format)))
                 else
                     null,
                 .tags = lsp_tags,
@@ -1962,7 +1966,7 @@ pub const Server = struct {
                     self.watcher_rejected = true;
                     std.log.warn(
                         "client rejected the .sjon watcher registration ({d}: {s}); watching is unavailable for this connection",
-                        .{ @intFromEnum(err.code), err.message },
+                        .{ @backingInt(err.code), err.message },
                     );
                 }
             },
@@ -1980,7 +1984,7 @@ pub const Server = struct {
         self.next_request_id +%= 1;
         self.watcher_registration_id = id;
         errdefer self.watcher_registration_id = null;
-        const json = try std.fmt.allocPrint(self.gpa,
+        const json = try self.gpa.print(
             \\{{"jsonrpc":"2.0","id":{d},"method":"client/registerCapability","params":{{"registrations":[{{"id":"sjon-watch","method":"workspace/didChangeWatchedFiles","registerOptions":{{"watchers":[{{"globPattern":"**/*.sjon"}}]}}}}]}}}}
         , .{id});
         defer self.gpa.free(json);

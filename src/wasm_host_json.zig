@@ -65,77 +65,10 @@ pub fn writeHostResult(a: Allocator, result: Host.HostResult) Allocator.Error![]
         if (i > 0) try buf.append(a, ',');
         try appendEvaluatedResult(&buf, a, entry);
     }
-    try buf.appendSlice(a, "],\"identities\":[");
-    for (result.identities, 0..) |row, i| {
-        if (i > 0) try buf.append(a, ',');
-        try appendIdentityRow(&buf, a, row);
-    }
-    try buf.appendSlice(a, "]}");
+    try buf.appendSlice(a, "],\"identities\":");
+    try Host.appendIdentityRowsJson(&buf, a, result.identities);
+    try buf.appendSlice(a, "}");
     return buf.toOwnedSlice(a);
-}
-
-/// One identity row as `{"registry":"…","scope":[…],"symbol":"…",
-/// "status":"resolved"|"ambiguous","address":{…}|null}`. Row order is
-/// the projection's deterministic `(registry, scope, symbol)` order —
-/// this writer never re-sorts.
-fn appendIdentityRow(
-    buf: *std.ArrayList(u8),
-    a: Allocator,
-    row: Host.IdentityRow,
-) Allocator.Error!void {
-    try buf.appendSlice(a, "{\"registry\":");
-    try common.appendJsonString(buf, a, row.registry);
-    try buf.appendSlice(a, ",\"scope\":[");
-    for (row.scope, 0..) |link, i| {
-        if (i > 0) try buf.append(a, ',');
-        try appendIdentityScope(buf, a, link);
-    }
-    try buf.appendSlice(a, "],\"symbol\":");
-    try common.appendJsonString(buf, a, row.symbol);
-    try buf.appendSlice(a, ",\"status\":\"");
-    try buf.appendSlice(a, @tagName(row.status));
-    try buf.appendSlice(a, "\",\"address\":");
-    if (row.address) |addr| {
-        try appendIdentityAddress(buf, a, addr);
-    } else {
-        try buf.appendSlice(a, "null");
-    }
-    try buf.append(a, '}');
-}
-
-/// One lexical-scope prefix as `{"registry":"…","symbol":"…"}` — the
-/// stable parent identity, never a `ScopeId`/AST-offset encoding.
-fn appendIdentityScope(
-    buf: *std.ArrayList(u8),
-    a: Allocator,
-    link: Host.IdentityScope,
-) Allocator.Error!void {
-    try buf.appendSlice(a, "{\"registry\":");
-    try common.appendJsonString(buf, a, link.registry);
-    try buf.appendSlice(a, ",\"symbol\":");
-    try common.appendJsonString(buf, a, link.symbol);
-    try buf.append(a, '}');
-}
-
-/// One resolved address as `{"root":N,"path":[…]}`. Path steps are the
-/// action grammar's two spellings: a string names a keyword value, an
-/// unsigned number names a positional/vector element.
-fn appendIdentityAddress(
-    buf: *std.ArrayList(u8),
-    a: Allocator,
-    addr: Host.IdentityAddress,
-) Allocator.Error!void {
-    try buf.appendSlice(a, "{\"root\":");
-    try common.appendUint(buf, a, addr.root);
-    try buf.appendSlice(a, ",\"path\":[");
-    for (addr.path, 0..) |step, i| {
-        if (i > 0) try buf.append(a, ',');
-        switch (step) {
-            .key => |k| try common.appendJsonString(buf, a, k),
-            .index => |n| try common.appendUint(buf, a, n),
-        }
-    }
-    try buf.appendSlice(a, "]}");
 }
 
 fn appendEvaluatedResult(

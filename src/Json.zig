@@ -205,7 +205,7 @@ pub fn toJsonNode(
     // A kvpair has no JSON value of its own — it is a member of its
     // form's object — and `buildJson` treats the tag as unreachable.
     if (tree.tagOf(idx) == .kvpair) return error.InvalidEncoding;
-    std.debug.assert(@intFromEnum(idx) < tree.nodes.len); // a real node index into this tree
+    std.debug.assert(@backingInt(idx) < tree.nodes.len); // a real node index into this tree
     var arena = ArenaAllocator.init(gpa);
     errdefer arena.deinit();
     const a = arena.allocator();
@@ -241,15 +241,15 @@ fn buildJson(
             break :blk try timeToJson(a, t, opts);
         },
         .string => blk: {
-            const si: Ast.StringIndex = @enumFromInt(tree.dataOf(idx).single);
+            const si: Ast.StringIndex = @fromBackingInt(@intCast(tree.dataOf(idx).single));
             break :blk .{ .string = try a.dupe(u8, tree.stringSlice(si)) };
         },
         .keyword => blk: {
-            const si: Ast.StringIndex = @enumFromInt(tree.dataOf(idx).single);
+            const si: Ast.StringIndex = @fromBackingInt(@intCast(tree.dataOf(idx).single));
             break :blk try keywordToJson(a, tree.stringSlice(si), opts);
         },
         .symbol => blk: {
-            const si: Ast.StringIndex = @enumFromInt(tree.dataOf(idx).single);
+            const si: Ast.StringIndex = @fromBackingInt(@intCast(tree.dataOf(idx).single));
             break :blk try symbolToJson(a, tree.stringSlice(si), opts);
         },
         .vector => try vectorToJson(a, tree, idx, opts),

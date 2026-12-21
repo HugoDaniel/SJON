@@ -485,7 +485,7 @@ pub const Schema = struct {
             .found => |h| h,
             else => return null,
         };
-        return try std.fmt.allocPrint(a, "{s}/{s}", .{ hit.plugin.name, hit.form.name });
+        return try a.print("{s}/{s}", .{ hit.plugin.name, hit.form.name });
     }
 
     /// The name-registry **bucket** a cross-ref's names live in, or null
@@ -646,7 +646,7 @@ pub const Schema = struct {
             .found => |h| h,
             else => return null,
         };
-        return try std.fmt.allocPrint(a, "{s}/{s}", .{ hit.plugin.name, hit.provider.name });
+        return try a.print("{s}/{s}", .{ hit.plugin.name, hit.provider.name });
     }
 };
 
@@ -783,7 +783,7 @@ pub fn labelsMatchSignature(
     // `param_names.len` is bounded only by `Arity.fixed` (a u8), so a label
     // can index past 31 — a u32 seen-mask would panic shifting by a u5 that
     // can't hold the index. A 256-bit set spans the whole u8 index space.
-    var seen = std.StaticBitSet(256).initEmpty();
+    var seen: std.StaticBitSet(256) = .empty;
     for (labels) |l| {
         const idx = sig.indexOfLabel(l.key) orelse return false;
         if (seen.isSet(idx)) return false;
@@ -1011,10 +1011,10 @@ const RegistrySpec = struct {
     /// How this spec builds its set, phrased for the message.
     fn describe(self: RegistrySpec, a: Allocator) Allocator.Error![]const u8 {
         const route = if (self.provider) |pv|
-            try std.fmt.allocPrint(a, "`:provider {s}` over `:source-key {s}`", .{ pv, self.key })
+            try a.print("`:provider {s}` over `:source-key {s}`", .{ pv, self.key })
         else
-            try std.fmt.allocPrint(a, "`:name-key {s}`", .{self.key});
-        if (self.scope) |sc| return std.fmt.allocPrint(a, "{s} scoped to `{s}`", .{ route, sc });
+            try a.print("`:name-key {s}`", .{self.key});
+        if (self.scope) |sc| return a.print("{s} scoped to `{s}`", .{ route, sc });
         return route;
     }
 };
@@ -1076,14 +1076,13 @@ fn checkTargetCollapse(
     // A group's bucket key is not a form name, so it cannot be introduced
     // as one; single-target messages are unchanged, byte for byte.
     const subject = if (cr.targets.len == 1)
-        try std.fmt.allocPrint(a, "form `{s}`", .{bucket})
+        try a.print("form `{s}`", .{bucket})
     else
-        try std.fmt.allocPrint(a, "the target group `{s}`", .{bucket});
+        try a.print("the target group `{s}`", .{bucket});
 
     try diags.append(a, .{
         .span = .{ .start = 0, .end = 0 },
-        .message = try std.fmt.allocPrint(
-            a,
+        .message = try a.print(
             "value-kind `{s}` cross-references {s}, whose members are already " ++
                 "collected by value-kind `{s}` in plugin `{s}` using {s}; this kind's {s} " ++
                 "is ignored, and its references are checked against the other kind's names",
@@ -1139,8 +1138,7 @@ fn checkCrossRefTarget(
         .not_found => {
             try diags.append(a, .{
                 .span = .{ .start = 0, .end = 0 },
-                .message = try std.fmt.allocPrint(
-                    a,
+                .message = try a.print(
                     "value-kind `{s}` cross-ref `:target {s}` does not resolve to any form",
                     .{ kind.name, target },
                 ),
@@ -1179,8 +1177,7 @@ fn checkCrossRefTarget(
                 if (!found_key or !symbol_typed) {
                     try diags.append(a, .{
                         .span = .{ .start = 0, .end = 0 },
-                        .message = try std.fmt.allocPrint(
-                            a,
+                        .message = try a.print(
                             "value-kind `{s}` cross-ref `:name-key {s}` is not a symbol-typed key on form `{s}`",
                             .{ kind.name, cr.name_key, target_name },
                         ),
@@ -1201,8 +1198,7 @@ fn checkCrossRefTarget(
                 if (!found_key or !string_typed) {
                     try diags.append(a, .{
                         .span = .{ .start = 0, .end = 0 },
-                        .message = try std.fmt.allocPrint(
-                            a,
+                        .message = try a.print(
                             "value-kind `{s}` cross-ref `:source-key {s}` is not a string-typed key on form `{s}`",
                             .{ kind.name, cr.source_key, target_name },
                         ),
@@ -1235,8 +1231,7 @@ fn checkCrossRefTarget(
                 if (!has_self_edge) {
                     try diags.append(a, .{
                         .span = .{ .start = 0, .end = 0 },
-                        .message = try std.fmt.allocPrint(
-                            a,
+                        .message = try a.print(
                             "value-kind `{s}` declares `:acyclic true` but form `{s}` has no key whose type resolves to `{s}` — the cycle check has no edges to follow",
                             .{ kind.name, target_name, kind.name },
                         ),
@@ -1268,8 +1263,7 @@ fn checkCrossRefScopeAndProvider(
             .not_found => {
                 try diags.append(a, .{
                     .span = .{ .start = 0, .end = 0 },
-                    .message = try std.fmt.allocPrint(
-                        a,
+                    .message = try a.print(
                         "value-kind `{s}` cross-ref `:scope {s}` does not resolve to any form",
                         .{ kind.name, sf },
                     ),
@@ -1308,8 +1302,7 @@ fn checkCrossRefScopeAndProvider(
             .not_found => {
                 try diags.append(a, .{
                     .span = .{ .start = 0, .end = 0 },
-                    .message = try std.fmt.allocPrint(
-                        a,
+                    .message = try a.print(
                         "value-kind `{s}` cross-ref `:provider {s}` does not resolve to any declared provider",
                         .{ kind.name, pv },
                     ),
@@ -1353,8 +1346,7 @@ fn checkUnion(
             .not_found => {
                 try diags.append(a, .{
                     .span = .{ .start = 0, .end = 0 },
-                    .message = try std.fmt.allocPrint(
-                        a,
+                    .message = try a.print(
                         "value-kind `{s}` `:union` alternative `{s}` does not resolve to any value-kind",
                         .{ kind.name, alt.name },
                     ),
@@ -1390,8 +1382,7 @@ fn checkUnion(
                 if (alt_kind.underlying == .union_of) {
                     try diags.append(a, .{
                         .span = .{ .start = 0, .end = 0 },
-                        .message = try std.fmt.allocPrint(
-                            a,
+                        .message = try a.print(
                             "value-kind `{s}` `:union` alternative `{s}` is itself a union — nesting is not allowed",
                             .{ kind.name, alt.name },
                         ),
@@ -1589,8 +1580,7 @@ fn checkForm(
     if (members == null) {
         try diags.append(a, .{
             .span = .{ .start = 0, .end = 0 },
-            .message = try std.fmt.allocPrint(
-                a,
+            .message = try a.print(
                 "form `{s}` discriminant `:{s}` must resolve to a value-kind with `:underlying symbol` and a non-empty `:members` set",
                 .{ form.name, dkey.name },
             ),
@@ -1621,12 +1611,10 @@ fn checkForm(
             const when_text = try v.whenText(a);
             try diags.append(a, .{
                 .span = .{ .start = 0, .end = 0 },
-                .message = if (v.when.len == 1) try std.fmt.allocPrint(
-                    a,
+                .message = if (v.when.len == 1) try a.print(
                     "form `{s}` variant `:when {s}` is not a member of discriminant `:{s}`",
                     .{ form.name, when_text, dkey.name },
-                ) else try std.fmt.allocPrint(
-                    a,
+                ) else try a.print(
                     "form `{s}` variant `:when {s}` lists `{s}`, which is not a member of discriminant `:{s}`",
                     .{ form.name, when_text, w, dkey.name },
                 ),
@@ -1648,8 +1636,7 @@ fn checkForm(
                 if (std.mem.eql(u8, vk.name, ck.name)) {
                     try diags.append(a, .{
                         .span = .{ .start = 0, .end = 0 },
-                        .message = try std.fmt.allocPrint(
-                            a,
+                        .message = try a.print(
                             "form `{s}` variant `:when {s}` redeclares key `:{s}` (also in common keys)",
                             .{ form.name, try v.whenText(a), vk.name },
                         ),
@@ -1664,8 +1651,7 @@ fn checkForm(
                     if (std.mem.eql(u8, vk.name, pk.name)) {
                         try diags.append(a, .{
                             .span = .{ .start = 0, .end = 0 },
-                            .message = try std.fmt.allocPrint(
-                                a,
+                            .message = try a.print(
                                 "form `{s}` variant `:when {s}` redeclares key `:{s}` (also in variant `:when {s}`)",
                                 .{ form.name, try v.whenText(a), vk.name, try prior.whenText(a) },
                             ),
@@ -1701,8 +1687,7 @@ fn checkDefaultExpression(
         .data_form => {
             try diags.append(a, .{
                 .span = .{ .start = 0, .end = 0 },
-                .message = try std.fmt.allocPrint(
-                    a,
+                .message = try a.print(
                     "default for `:{s}` resolves to data form `{s}`; computed defaults must be expression forms",
                     .{ key.name, expr.head },
                 ),
@@ -1718,8 +1703,7 @@ fn checkDefaultExpression(
                 .no => {
                     try diags.append(a, .{
                         .span = .{ .start = 0, .end = 0 },
-                        .message = try std.fmt.allocPrint(
-                            a,
+                        .message = try a.print(
                             "default for `:{s}` expects {s}, expression head `{s}` declares result {s}",
                             .{
                                 key.name,
@@ -1903,16 +1887,13 @@ fn checkLowering(
                     &.{};
                 try diags.append(a, .{
                     .span = .{ .start = 0, .end = 0 },
-                    .message = if (absent_plugin) try std.fmt.allocPrint(
-                        a,
+                    .message = if (absent_plugin) try a.print(
                         "form `{s}` `:lowering` produces head `{s}` whose plugin `{s}` is not loaded",
                         .{ form.name, head, head_ns.? },
-                    ) else if (declaring.len > 0) try std.fmt.allocPrint(
-                        a,
+                    ) else if (declaring.len > 0) try a.print(
                         "form `{s}` `:lowering` produces head `{s}` does not resolve to any declared form; `{s}` is slot-local to {s} and resolves only through a `:produces` entry naming that form",
                         .{ form.name, head, head, try backtickList(a, declaring) },
-                    ) else try std.fmt.allocPrint(
-                        a,
+                    ) else try a.print(
                         "form `{s}` `:lowering` produces head `{s}` does not resolve to any declared form",
                         .{ form.name, head },
                     ),
@@ -1980,7 +1961,7 @@ pub fn buildLoweringGraph(
                 switch (self.lookupForm(q.name, q.namespace)) {
                     .found => |hit| try edges.append(
                         arena,
-                        try std.fmt.allocPrint(arena, "{s}/{s}", .{ hit.plugin.name, hit.form.name }),
+                        try arena.print("{s}/{s}", .{ hit.plugin.name, hit.form.name }),
                     ),
                     // Unresolved / ambiguous heads are already reported by
                     // `checkLowering`; drop them as graph edges (mirrors
@@ -1989,7 +1970,7 @@ pub fn buildLoweringGraph(
                 }
             }
             try nodes.append(arena, .{
-                .name = try std.fmt.allocPrint(arena, "{s}/{s}", .{ plugin.name, form.name }),
+                .name = try arena.print("{s}/{s}", .{ plugin.name, form.name }),
                 .plugin_name = plugin.name,
                 .form_name = form.name,
                 .edges = try edges.toOwnedSlice(arena),
@@ -2046,8 +2027,7 @@ fn checkLoweringCycles(
 
             try self_e.diags.append(self_e.a, .{
                 .span = .{ .start = 0, .end = 0 },
-                .message = try std.fmt.allocPrint(
-                    self_e.a,
+                .message = try self_e.a.print(
                     "form `{s}` `:lowering` produces a cyclic lowering graph: `{s}`",
                     .{ entry.form_name, path_buf.items },
                 ),
@@ -2219,7 +2199,7 @@ pub fn collectAcyclicSpecs(
                 edges.deinit(gpa);
                 continue;
             }
-            const canonical = try std.fmt.allocPrint(gpa, "{s}/{s}", .{ form_hit.plugin.name, form_hit.form.name });
+            const canonical = try gpa.print("{s}/{s}", .{ form_hit.plugin.name, form_hit.form.name });
             errdefer gpa.free(canonical);
 
             // Canonicalise `:scope` to `<plugin>/<form>` if present, so
@@ -2230,7 +2210,7 @@ pub fn collectAcyclicSpecs(
                 const sq = Plugin.splitQualified(sf);
                 switch (self.lookupForm(sq.name, sq.namespace)) {
                     .found => |sh| {
-                        scope_canonical = try std.fmt.allocPrint(gpa, "{s}/{s}", .{ sh.plugin.name, sh.form.name });
+                        scope_canonical = try gpa.print("{s}/{s}", .{ sh.plugin.name, sh.form.name });
                     },
                     else => {},
                 }

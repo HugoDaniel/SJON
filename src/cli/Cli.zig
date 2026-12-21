@@ -92,10 +92,10 @@ pub const Exit = struct {
 /// Every top-level verb the dispatcher recognises (`parseArgs`). Order
 /// is presentation-only.
 pub const top_level_verbs = [_][]const u8{
-    "check",   "validate", "export-schema", "export-lowering-graph",
-    "explain", "plugin",   "project",       "completions",
-    "fmt",     "eval",     "query",         "effective",
-    "repl",    "share",    "edit",
+    "check",                 "validate", "inspect", "export-schema",
+    "export-lowering-graph", "explain",  "plugin",  "project",
+    "completions",           "fmt",      "eval",    "query",
+    "effective",             "repl",     "share",   "edit",
 };
 
 /// `sjon plugin <SUB>` subcommands (`parsePluginArgs`).
@@ -109,11 +109,11 @@ pub const project_subcommands = [_][]const u8{ "info", "verify", "lock", "sync" 
 /// drift guard checks each flag's bare name (sans `--` / `=`) so the
 /// representation can differ per shell.
 pub const common_flags = [_][]const u8{
-    "--format=",  "--color=",  "--project-root=", "--no-project",
-    "--against=", "--target=", "--output=",       "--layout=",
-    "--draft=",   "--stdout",  "--force",         "--check",
-    "--list",     "--watch",   "--help",          "--actions=",
-    "--in-place",
+    "--format=",  "--color=",     "--project-root=", "--no-project",
+    "--against=", "--target=",    "--output=",       "--layout=",
+    "--draft=",   "--stdout",     "--force",         "--check",
+    "--list",     "--watch",      "--help",          "--actions=",
+    "--in-place", "--identities",
 };
 
 /// The tables above, bundled as slices for the `Completions` renderers.
@@ -140,6 +140,12 @@ const usage_text =
     \\  sjon validate --against MANIFEST DOCUMENT
     \\                                  Validate DOCUMENT against a local
     \\                                  manifest instead of a project file.
+    \\  sjon inspect FILE               Print declared identities (name,
+    \\  sjon inspect -                 status, §11.2 address) and any
+    \\                                  diagnostics. The address is
+    \\                                  `sjon edit`'s spelling, so
+    \\                                  --format=json composes with jq into
+    \\                                  an edit. - reads stdin.
     \\  sjon eval FILE                  Validate, then print each expression
     \\  sjon eval -                     root's value (stdout is data only;
     \\                                  diagnostics go to stderr).
@@ -299,6 +305,7 @@ const Action = union(enum) {
     /// line that was already correct.
     internal_error: []const u8,
     validate: ValidateOpts,
+    inspect: InspectOpts,
     export_schema: ExportSchemaOpts,
     export_lowering_graph: ExportLoweringGraphOpts,
     plugin_hash: PluginHashOpts,
@@ -493,6 +500,19 @@ pub const EffectiveOpts = struct {
     project_mode: ProjectMode = .auto,
 };
 
+/// `sjon inspect FILE|-` — the projection twin of `validate`: the same
+/// validation pipeline, with a writer that prints the document's declared
+/// identities alongside the diagnostics. Identities are the default and
+/// only section today; `--identities` is accepted as the explicit
+/// spelling so the ask's command works verbatim and the grammar stays
+/// forward-compatible with further sections.
+const InspectOpts = struct {
+    file: []const u8,
+    format: FormatPolicy = .auto,
+    identities: bool = false,
+    project_mode: ProjectMode = .auto,
+};
+
 /// `sjon repl` — line-buffered interactive loop. Deliberately dumb
 /// about terminals in v1: no raw mode, no history, no completion; the
 /// prompt is suppressed when stdin is not a TTY so piped transcripts
@@ -625,6 +645,7 @@ pub fn run(
             return Exit.internal_error;
         },
         .validate => |opts| return runValidate(gpa, io, opts, stdout, stderr, env),
+        .inspect => |opts| return runInspect(gpa, io, opts, stdout, stderr, env),
         .export_schema => |opts| return runExportSchema(gpa, io, opts, stdout, stderr),
         .export_lowering_graph => |opts| return runExportLoweringGraph(gpa, io, opts, stdout, stderr),
         .plugin_hash => |opts| return runPluginHash(gpa, io, opts, stdout, stderr, env),
@@ -760,6 +781,9 @@ const VerbArgs = struct {
     /// `--against`. One flag names one manifest — repeated use is a
     /// usage error rather than a second composition layer.
     against: ?[]const u8 = null,
+    /// `inspect` only (`VerbShape.allow_identities`): the explicit
+    /// spelling of the default identities section.
+    identities: bool = false,
 };
 
 /// The grammar of one verb, as the differences between seven
@@ -776,6 +800,8 @@ const VerbShape = struct {
     /// (`validate` only). The flag implies no project discovery, so it is
     /// mutually exclusive with the project flags.
     allow_against: bool = false,
+    /// Whether `--identities` is accepted (`inspect` only).
+    allow_identities: bool = false,
     /// Whether the verb takes a positional at all. When false, one is
     /// reported as an extra argument rather than collected.
     allow_positional: bool = true,
@@ -862,6 +888,12 @@ fn parseVerbArgs(args: []const [:0]const u8, shape: VerbShape) VerbParse {
                 .unhandled => {},
             }
         }
+        if (shape.allow_identities and std.mem.eql(u8, arg, "--identities")) {
+            // Repeated `--identities` is idempotent: one section, one
+            // default behavior, and the grammar is forward-compatible.
+            out.identities = true;
+            continue;
+        }
         if (std.mem.startsWith(u8, arg, "--")) {
             return .{ .usage = .{ .usage_error = "unknown option" } };
         }
@@ -913,6 +945,7 @@ fn parseArgs(allocator: Allocator, args: []const [:0]const u8) Action {
     if (std.mem.eql(u8, cmd, "eval")) return parseEvalArgs(args);
     if (std.mem.eql(u8, cmd, "query")) return parseQueryArgs(args);
     if (std.mem.eql(u8, cmd, "effective")) return parseEffectiveArgs(args);
+    if (std.mem.eql(u8, cmd, "inspect")) return parseInspectArgs(args);
     if (std.mem.eql(u8, cmd, "share")) return parseShareArgs(allocator, args);
     if (std.mem.eql(u8, cmd, "repl")) return parseReplArgs(args);
     // If the first positional doesn't match a known verb AND doesn't
@@ -1033,6 +1066,21 @@ fn parseEvalArgs(args: []const [:0]const u8) Action {
     return .{ .eval = .{
         .file = path,
         .format = parsed.format,
+        .project_mode = parsed.project_mode,
+    } };
+}
+
+fn parseInspectArgs(args: []const [:0]const u8) Action {
+    const parsed = switch (parseVerbArgs(args, .{ .start = 2, .allow_identities = true })) {
+        .ok => |v| v,
+        .usage => |e| return e,
+    };
+    const path = parsed.positional orelse
+        return .{ .usage_error = "inspect requires a FILE argument (use - for stdin)" };
+    return .{ .inspect = .{
+        .file = path,
+        .format = parsed.format,
+        .identities = parsed.identities,
         .project_mode = parsed.project_mode,
     } };
 }
@@ -1789,6 +1837,102 @@ fn runEffective(gpa: Allocator, io: Io, opts: EffectiveOpts, stdout: *Writer, st
 }
 
 // ---------------------------------------------------------------------
+// `sjon inspect` — declared identities through the CLI (ask 34).
+// `validate`'s pipeline with a different writer: the same `HostResult`
+// carries both the diagnostics and the projected identity rows, so a
+// script sees the declaration surface and the problems in one call.
+// ---------------------------------------------------------------------
+
+fn runInspect(gpa: Allocator, io: Io, opts: InspectOpts, stdout: *Writer, stderr: *Writer, env: RunEnv) !u8 {
+    var arena_state = std.heap.ArenaAllocator.init(gpa);
+    defer arena_state.deinit();
+    const arena = arena_state.allocator();
+
+    const validate_opts: ValidateOpts = .{ .file = opts.file, .project_mode = opts.project_mode };
+    const project = resolveProjectMode(arena, io, validate_opts) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        error.ProjectFileNotFound => {
+            const dir = opts.project_mode.explicit;
+            try stderr.print(
+                "sjon: error: project_file_not_found: --project-root {s} has no sjon-project.sjon\n",
+                .{dir},
+            );
+            return Exit.usage;
+        },
+    };
+
+    const source = loadSource(gpa, io, opts.file) catch |err| switch (err) {
+        error.OutOfMemory => return error.OutOfMemory,
+        else => |e| {
+            try stderr.print("sjon: cannot read {s}: {s}\n", .{ opts.file, @errorName(e) });
+            return Exit.usage;
+        },
+    };
+    defer gpa.free(source);
+
+    const file_label = if (std.mem.eql(u8, opts.file, "-")) "<stdin>" else opts.file;
+
+    var result = try Host.validateDocument(gpa, source, .{
+        .failure_policy = .strict,
+        .project_root = project.root,
+        .project_file = project.file,
+        .io = if (project.root != null) io else null,
+    });
+    defer result.deinit();
+
+    switch (resolveFormat(opts.format, env)) {
+        // `--format=github` is refused for inspect at parse time
+        // (`parseFormatFlag`'s `allow_github` is false), so this arm is
+        // unreachable; fold it like `runEval`/`runEffective` fold theirs.
+        .human, .github => {
+            try DiagnosticFormat.formatHuman(stdout, file_label, project.file, source, result.diagnostics);
+            try writeIdentityRows(stdout, result.identities);
+        },
+        .rich => {
+            try DiagnosticFormat.formatRich(stdout, arena, file_label, project.file, source, result.diagnostics, &result.schema, result.project_plugin_names, resolveColor(.auto, env));
+            try writeIdentityRows(stdout, result.identities);
+        },
+        .json => try DiagnosticFormat.formatInspectJson(stdout, arena, file_label, project.file, source, result.diagnostics, &result.schema, result.project_plugin_names, result.identities),
+    }
+
+    return if (result.hasErrors()) Exit.errors else Exit.ok;
+}
+
+/// Human identity rows: one line per row,
+/// `{status} {registry} [{scope links}] {symbol} [@{root} [path steps]]`.
+/// A scope link is `registry/symbol`, links joined by ` > `; path steps
+/// are §11.2's spellings, `:key` for a keyword value and `[n]` for a
+/// positional/vector element, space-joined. An ambiguous row ends at the
+/// symbol — it has no address to print and none is invented.
+fn writeIdentityRows(out: *Writer, rows: []const Host.IdentityRow) Writer.Error!void {
+    for (rows) |row| {
+        try out.writeAll(@tagName(row.status));
+        try out.writeByte(' ');
+        try out.writeAll(row.registry);
+        if (row.scope.len > 0) {
+            try out.writeByte(' ');
+            for (row.scope, 0..) |link, i| {
+                if (i > 0) try out.writeAll(" > ");
+                try out.print("{s}/{s}", .{ link.registry, link.symbol });
+            }
+        }
+        try out.writeByte(' ');
+        try out.writeAll(row.symbol);
+        if (row.address) |addr| {
+            try out.print(" @{d}", .{addr.root});
+            for (addr.path) |step| {
+                try out.writeByte(' ');
+                switch (step) {
+                    .key => |k| try out.print(":{s}", .{k}),
+                    .index => |n| try out.print("[{d}]", .{n}),
+                }
+            }
+        }
+        try out.writeByte('\n');
+    }
+}
+
+// ---------------------------------------------------------------------
 // `sjon repl` — devx F1. Line-buffered eval/validate loop. Each
 // balanced entry runs through `Host.validateDocument` — one call
 // yields both the validation diagnostics (a pasted form against the
@@ -1962,7 +2106,7 @@ fn runRepl(gpa: Allocator, io: Io, opts: ReplOpts, stdout: *Writer, stderr: *Wri
         if (bal.complete()) {
             const has_content = std.mem.trim(u8, entry.items, " \t\r\n").len > 0;
             if (has_content) {
-                const source = try arena.dupeZ(u8, entry.items);
+                const source = try arena.dupeSentinel(u8, entry.items, 0);
                 last_entry = source;
                 try runReplEntry(gpa, io, arena, source, project, stdout, env, format);
                 try stdout.flush();
@@ -1978,7 +2122,7 @@ fn runRepl(gpa: Allocator, io: Io, opts: ReplOpts, stdout: *Writer, stderr: *Wri
     // A trailing unbalanced entry at EOF still runs — the parser's
     // unclosed-delimiter diagnostic is the useful goodbye.
     if (std.mem.trim(u8, entry.items, " \t\r\n").len > 0) {
-        const source = try arena.dupeZ(u8, entry.items);
+        const source = try arena.dupeSentinel(u8, entry.items, 0);
         try runReplEntry(gpa, io, arena, source, project, stdout, env, format);
     }
     try stdout.flush();
@@ -2426,7 +2570,7 @@ fn runEdit(gpa: Allocator, io: Io, opts: EditOpts, stdout: *Writer, stderr: *Wri
         .usage => |code| return code,
     };
 
-    var current = try gpa.dupeZ(u8, source);
+    var current = try gpa.dupeSentinel(u8, source, 0);
     defer gpa.free(current);
     for (actions, 0..) |action, n| {
         const edited = sjon.Edit.applyEdit(gpa, current, action, .{ .layout = .preserve }) catch |err| switch (err) {
@@ -2437,7 +2581,7 @@ fn runEdit(gpa: Allocator, io: Io, opts: EditOpts, stdout: *Writer, stderr: *Wri
             },
         };
         defer edited.deinit();
-        const next = try gpa.dupeZ(u8, edited.data);
+        const next = try gpa.dupeSentinel(u8, edited.data, 0);
         gpa.free(current);
         current = next;
     }
@@ -2588,7 +2732,7 @@ fn resolveProjectMode(arena: Allocator, io: Io, opts: ValidateOpts) ProjectResol
     return switch (opts.project_mode) {
         .auto => try discoverProjectAuto(arena, io, opts.file),
         .explicit => |dir| blk: {
-            const file = try std.fmt.allocPrint(arena, "{s}/sjon-project.sjon", .{dir});
+            const file = try arena.print("{s}/sjon-project.sjon", .{dir});
             const exists = blk2: {
                 Io.Dir.cwd().access(io, file, .{}) catch break :blk2 false;
                 break :blk2 true;
@@ -2612,7 +2756,7 @@ fn discoverProjectAuto(arena: Allocator, io: Io, file: []const u8) Allocator.Err
 
     var dir: []const u8 = start_dir;
     while (true) {
-        const candidate = try std.fmt.allocPrint(arena, "{s}/sjon-project.sjon", .{dir});
+        const candidate = try arena.print("{s}/sjon-project.sjon", .{dir});
         const exists = blk: {
             Io.Dir.cwd().access(io, candidate, .{}) catch break :blk false;
             break :blk true;
@@ -3237,7 +3381,7 @@ fn runProjectVerify(gpa: Allocator, io: Io, opts: ProjectVerbOpts, stdout: *Writ
     // Try loading the lockfile when one is referenced and not disabled.
     var lockfile: ?sjon.Lockfile.Lockfile = blk: {
         if (fs.project_lockfile_disabled) break :blk null;
-        const lf_path = if (fs.project_lockfile_path) |p| p else try std.fmt.allocPrint(arena, "{s}/sjon-project.lock", .{project.root.?});
+        const lf_path = if (fs.project_lockfile_path) |p| p else try arena.print("{s}/sjon-project.lock", .{project.root.?});
         const bytes = CappedRead.readFileZ(io, lf_path, arena, CappedRead.MAX_FILE_SIZE) catch break :blk null;
         const parsed = sjon.Lockfile.parse(gpa, bytes) catch |err| switch (err) {
             error.OutOfMemory => return Exit.internal_error,
@@ -3454,7 +3598,7 @@ fn runProjectLock(gpa: Allocator, io: Io, opts: ProjectVerbOpts, stdout: *Writer
     defer lf.arena.deinit();
 
     const bytes = try sjon.Lockfile.write(arena, lf);
-    const lockfile_path = if (fs.project_lockfile_path) |p| p else try std.fmt.allocPrint(arena, "{s}/sjon-project.lock", .{project.root.?});
+    const lockfile_path = if (fs.project_lockfile_path) |p| p else try arena.print("{s}/sjon-project.lock", .{project.root.?});
     var cwd = Io.Dir.cwd();
     cwd.writeFile(io, .{ .sub_path = lockfile_path, .data = bytes }) catch |err| {
         try stderr.print("sjon project lock: cannot write `{s}`: {s}\n", .{ lockfile_path, @errorName(err) });
@@ -3500,7 +3644,7 @@ fn runProjectSync(gpa: Allocator, io: Io, opts: ProjectSyncOpts, stdout: *Writer
     const lockfile_path = if (fs.project_lockfile_path) |p|
         p
     else
-        try std.fmt.allocPrint(arena, "{s}/sjon-project.lock", .{project.root.?});
+        try arena.print("{s}/sjon-project.lock", .{project.root.?});
     const existing_bytes: ?[:0]u8 = CappedRead.readFileZ(io, lockfile_path, arena, CappedRead.MAX_FILE_SIZE) catch null;
 
     var old_lf: ?sjon.Lockfile.Lockfile = null;
@@ -3965,14 +4109,13 @@ fn runPluginInit(gpa: Allocator, io: Io, opts: PluginInitOpts, stdout: *Writer, 
 /// format placeholder is `{s}`; the template carries no literal braces,
 /// so no escaping is needed.
 fn renderManifestTemplate(arena: Allocator, name: []const u8) Allocator.Error![]const u8 {
-    return std.fmt.allocPrint(arena,
+    return arena.print(
         \\; SJON plugin manifest — scaffolded by `sjon plugin init`.
         \\; Pair with a matching `.wasm` for executable expr-funcs, or keep it
         \\; declarative. See docs/AUTHORING.md for the full manifest grammar.
         \\(plugin :name {s} :version "1.0.0"
         \\  (form :name example
         \\    (key :name title :type string)))
-        \\
     , .{name});
 }
 
@@ -4125,8 +4268,8 @@ fn runOneSchemaCase(
     name: []const u8,
     stdout: *Writer,
 ) !bool {
-    const doc_path = try std.fmt.allocPrint(arena, "{s}/{s}.sjon", .{ dir_path, name });
-    const exp_path = try std.fmt.allocPrint(arena, "{s}/{s}.expected.sjon", .{ dir_path, name });
+    const doc_path = try arena.print("{s}/{s}.sjon", .{ dir_path, name });
+    const exp_path = try arena.print("{s}/{s}.expected.sjon", .{ dir_path, name });
 
     const doc_source = CappedRead.readFileZ(io, doc_path, arena, CappedRead.MAX_FILE_SIZE) catch |err| {
         try stdout.print("FAIL {s} — cannot read `{s}`: {s}\n", .{ name, doc_path, @errorName(err) });
@@ -4512,19 +4655,19 @@ fn writeFileTargets(
         // `Sjon<Plugin>` union.
         for (arts) |art| {
             if (art.json_schema_bytes) |bytes| {
-                const path = try std.fmt.allocPrint(arena, "{s}/{s}.schema.json", .{ dir, art.plugin });
+                const path = try arena.print("{s}/{s}.schema.json", .{ dir, art.plugin });
                 try writeFile(io, path, bytes, stderr);
             }
             if (art.ts_types_bytes) |bytes| {
-                const path = try std.fmt.allocPrint(arena, "{s}/{s}.d.ts", .{ dir, art.plugin });
+                const path = try arena.print("{s}/{s}.d.ts", .{ dir, art.plugin });
                 try writeFile(io, path, bytes, stderr);
             }
             if (art.intermediate_bytes) |bytes| {
-                const path = try std.fmt.allocPrint(arena, "{s}/{s}.export.json", .{ dir, art.plugin });
+                const path = try arena.print("{s}/{s}.export.json", .{ dir, art.plugin });
                 try writeFile(io, path, bytes, stderr);
             }
             if (art.markdown_bytes) |bytes| {
-                const path = try std.fmt.allocPrint(arena, "{s}/{s}.md", .{ dir, art.plugin });
+                const path = try arena.print("{s}/{s}.md", .{ dir, art.plugin });
                 try writeFile(io, path, bytes, stderr);
             }
         }
@@ -4532,25 +4675,25 @@ fn writeFileTargets(
             // Barrel: re-export every plugin so consumers can do
             // `import { SjonShapes } from "<dir>"`.
             const barrel = try buildIndexBarrel(arena, arts);
-            const path = try std.fmt.allocPrint(arena, "{s}/index.d.ts", .{dir});
+            const path = try arena.print("{s}/index.d.ts", .{dir});
             try writeFile(io, path, barrel, stderr);
         }
         return;
     }
     if (er.json_schema_bytes) |bytes| {
-        const path = try std.fmt.allocPrint(arena, "{s}/schema.json", .{dir});
+        const path = try arena.print("{s}/schema.json", .{dir});
         try writeFile(io, path, bytes, stderr);
     }
     if (er.ts_types_bytes) |bytes| {
-        const path = try std.fmt.allocPrint(arena, "{s}/types.d.ts", .{dir});
+        const path = try arena.print("{s}/types.d.ts", .{dir});
         try writeFile(io, path, bytes, stderr);
     }
     if (er.intermediate_bytes) |bytes| {
-        const path = try std.fmt.allocPrint(arena, "{s}/export.json", .{dir});
+        const path = try arena.print("{s}/export.json", .{dir});
         try writeFile(io, path, bytes, stderr);
     }
     if (er.markdown_bytes) |bytes| {
-        const path = try std.fmt.allocPrint(arena, "{s}/schema.md", .{dir});
+        const path = try arena.print("{s}/schema.md", .{dir});
         try writeFile(io, path, bytes, stderr);
     }
 }

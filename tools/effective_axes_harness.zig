@@ -134,9 +134,9 @@ const Diff = struct {
 
 const CaseDiffs = struct {
     name: []const u8,
-    /// Index by `@intFromEnum(Mode)` — the `production` slot is unused
+    /// Index by `@backingInt(Mode)` — the `production` slot is unused
     /// (it is the reference) but kept for indexing simplicity.
-    diffs: [@typeInfo(Mode).@"enum".fields.len]Diff,
+    diffs: [@typeInfo(Mode).@"enum".field_names.len]Diff,
 };
 
 pub fn main(init: std.process.Init) !u8 {
@@ -208,19 +208,19 @@ fn runCase(
     a: Allocator,
     io: Io,
     case_name: []const u8,
-) ![@typeInfo(Mode).@"enum".fields.len]Diff {
+) ![@typeInfo(Mode).@"enum".field_names.len]Diff {
     const src = try synthesizeCaseSource(a, io, case_name);
-    const project_root = try std.fmt.allocPrint(a, "conformance/cases/{s}", .{case_name});
-    const project_file_path = try std.fmt.allocPrint(a, "{s}/sjon-project.sjon", .{project_root});
+    const project_root = try a.print("conformance/cases/{s}", .{case_name});
+    const project_file_path = try a.print("{s}/sjon-project.sjon", .{project_root});
     const has_project_file = blk: {
         Io.Dir.cwd().access(io, project_file_path, .{}) catch break :blk false;
         break :blk true;
     };
 
     var reference_tuples: []const Tuple = &.{};
-    var diffs: [@typeInfo(Mode).@"enum".fields.len]Diff = undefined;
+    var diffs: [@typeInfo(Mode).@"enum".field_names.len]Diff = undefined;
     for (&diffs, 0..) |*slot, i| {
-        const mode: Mode = @enumFromInt(i);
+        const mode: Mode = @fromBackingInt(@intCast(i));
         const tuples = try runMode(gpa, a, src, project_root, if (has_project_file) project_file_path else null, io, mode);
         if (mode == .production) {
             reference_tuples = tuples;
@@ -416,7 +416,7 @@ fn writeReport(a: Allocator, io: Io, all_diffs: []const CaseDiffs) !void {
         var added_total: usize = 0;
         var removed_total: usize = 0;
         for (all_diffs) |cd| {
-            const d = cd.diffs[@intFromEnum(mode)];
+            const d = cd.diffs[@backingInt(mode)];
             if (d.case_changed) changed += 1;
             added_total += d.added.len;
             removed_total += d.removed.len;
@@ -430,7 +430,7 @@ fn writeReport(a: Allocator, io: Io, all_diffs: []const CaseDiffs) !void {
         var any_added = false;
         var any_removed = false;
         for (all_diffs) |cd| {
-            const d = cd.diffs[@intFromEnum(mode)];
+            const d = cd.diffs[@backingInt(mode)];
             if (d.added.len > 0) any_added = true;
             if (d.removed.len > 0) any_removed = true;
         }
@@ -443,7 +443,7 @@ fn writeReport(a: Allocator, io: Io, all_diffs: []const CaseDiffs) !void {
         if (any_added) {
             try w.writeAll("### Cases gaining diagnostics\n\n");
             for (all_diffs) |cd| {
-                const d = cd.diffs[@intFromEnum(mode)];
+                const d = cd.diffs[@backingInt(mode)];
                 if (d.added.len == 0) continue;
                 try w.print("- `{s}`:\n", .{cd.name});
                 for (d.added) |t| {
@@ -460,7 +460,7 @@ fn writeReport(a: Allocator, io: Io, all_diffs: []const CaseDiffs) !void {
         if (any_removed) {
             try w.writeAll("### Cases losing diagnostics\n\n");
             for (all_diffs) |cd| {
-                const d = cd.diffs[@intFromEnum(mode)];
+                const d = cd.diffs[@backingInt(mode)];
                 if (d.removed.len == 0) continue;
                 try w.print("- `{s}`:\n", .{cd.name});
                 for (d.removed) |t| {

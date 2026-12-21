@@ -345,7 +345,7 @@ fn emitOverloadMismatch(
     try buf.appendSlice(a, "expression `");
     try buf.appendSlice(a, func.name);
     try buf.appendSlice(a, "` argument ");
-    const piece = try std.fmt.allocPrint(a, "{d}", .{pos_idx});
+    const piece = try a.print("{d}", .{pos_idx});
     try buf.appendSlice(a, piece);
     try buf.appendSlice(a, " expects ");
     try describeOverloadTypes(a, &buf, func, pos_idx, cand_mask);
@@ -809,20 +809,20 @@ pub const ScopeId = enum(u64) {
     _,
 
     pub inline fn tree(tree_idx: u32) ScopeId {
-        return @enumFromInt(@as(u64, tree_idx));
+        return @fromBackingInt(@intCast(@as(u64, tree_idx)));
     }
 
     pub inline fn lexical(tree_idx: u32, lexical_id: u32) ScopeId {
         const v: u64 = (@as(u64, 1) << 63) | (@as(u64, lexical_id) << 32) | tree_idx;
-        return @enumFromInt(v);
+        return @fromBackingInt(@intCast(v));
     }
 
     pub inline fn treeIdx(self: ScopeId) u32 {
-        return @truncate(@intFromEnum(self));
+        return @truncate(@backingInt(self));
     }
 
     pub inline fn isLexical(self: ScopeId) bool {
-        return (@intFromEnum(self) >> 63) != 0;
+        return (@backingInt(self) >> 63) != 0;
     }
 };
 
@@ -2377,8 +2377,8 @@ const LookupFixture = struct {
             while (ti.next()) |target_entry| {
                 var ni = target_entry.value_ptr.iterator();
                 while (ni.next()) |name_entry| {
-                    try rows.append(gpa, try std.fmt.allocPrint(gpa, "{d}|{s}|{s}\n", .{
-                        @intFromEnum(scope_entry.key_ptr.*),
+                    try rows.append(gpa, try gpa.print("{d}|{s}|{s}\n", .{
+                        @backingInt(scope_entry.key_ptr.*),
                         target_entry.key_ptr.*,
                         name_entry.key_ptr.*,
                     }));
@@ -2597,7 +2597,7 @@ fn buildCrossRefIndexForest(
                         // Open a new lexical scope when this form's canonical
                         // name is a `:scope` head somewhere in the schema.
                         if (scope_heads.getEntry(canon)) |sh_entry| {
-                            const lexical_id: u32 = @intFromEnum(idx);
+                            const lexical_id: u32 = @backingInt(idx);
                             try scope_stack.append(gpa, .{
                                 .canonical = sh_entry.key_ptr.*,
                                 .scope_id = .lexical(t_idx, lexical_id),
@@ -2973,12 +2973,10 @@ fn registerExtractedNames(
             };
         },
         .failure => |f| {
-            const message = if (f.offset) |off| try std.fmt.allocPrint(
-                tree_a,
+            const message = if (f.offset) |off| try tree_a.print(
                 "provider `{s}` could not extract `{s}` names from this source (at byte {d}): {s}",
                 .{ provider, canonical_target, off, f.message },
-            ) else try std.fmt.allocPrint(
-                tree_a,
+            ) else try tree_a.print(
                 "provider `{s}` could not extract `{s}` names from this source: {s}",
                 .{ provider, canonical_target, f.message },
             );
@@ -3006,12 +3004,10 @@ fn emitProviderUnavailable(
     provider: []const u8,
     why: ?[]const u8,
 ) Allocator.Error!void {
-    const message = if (why) |w| try std.fmt.allocPrint(
-        tree_a,
+    const message = if (why) |w| try tree_a.print(
         "provider `{s}` was not run, so `{s}` names from this source are unchecked: {s}",
         .{ provider, canonical_target, w },
-    ) else try std.fmt.allocPrint(
-        tree_a,
+    ) else try tree_a.print(
         "provider `{s}` was not run, so `{s}` names from this source are unchecked",
         .{ provider, canonical_target },
     );
@@ -3354,8 +3350,7 @@ fn emitCyclicCrossRef(
     for (cycle) |sf| {
         const node = nodes[sf.node_idx];
         const tree_a = results[node.tree_idx].arena.allocator();
-        const message = try std.fmt.allocPrint(
-            tree_a,
+        const message = try tree_a.print(
             "cyclic reference through `{s}` cross-ref: `{s}`",
             .{ kind_name, path_buf.items },
         );
@@ -3382,8 +3377,7 @@ fn emitDuplicateCrossRef(
     name: []const u8,
 ) Allocator.Error!void {
     const shown = try Schema.Schema.describeBucket(a, bucket);
-    const message = try std.fmt.allocPrint(
-        a,
+    const message = try a.print(
         "duplicate cross-ref name `{s}` {s} `{s}`",
         .{ name, if (shown.is_group) "across forms" else "on form", shown.text },
     );
@@ -4168,7 +4162,7 @@ fn validateOneTree(
                             @memcpy(new_chain[0..frame.scope_chain.len], frame.scope_chain);
                             new_chain[frame.scope_chain.len] = .{
                                 .canonical = sh_entry.key_ptr.*,
-                                .scope_id = .lexical(tree_idx, @intFromEnum(frame.idx)),
+                                .scope_id = .lexical(tree_idx, @backingInt(frame.idx)),
                             };
                             child_chain = new_chain;
                         }
@@ -4343,7 +4337,7 @@ fn positionalIndex(
 }
 
 fn indexStep(a: Allocator, n: usize) Allocator.Error![]const u8 {
-    return std.fmt.allocPrint(a, "{d}", .{n});
+    return a.print("{d}", .{n});
 }
 
 /// Allocate `parent ++ [step]` into `a`. Each call produces a fresh
@@ -4478,10 +4472,10 @@ fn findKvpairSymbolValue(
     const tags = tree.nodes.items(.tag);
     for (form.children) |child| {
         if (tree.spanOf(child).start >= anchor) continue;
-        if (tags[@intFromEnum(child)] != .kvpair) continue;
+        if (tags[@backingInt(child)] != .kvpair) continue;
         const kv = tree.kvpairHeader(child);
         if (!std.mem.eql(u8, kv.key, key_name)) continue;
-        if (tags[@intFromEnum(kv.value)] != .symbol) return null;
+        if (tags[@backingInt(kv.value)] != .symbol) return null;
         return tree.symbolText(kv.value);
     }
     return null;
@@ -5008,10 +5002,10 @@ const FormKeysState = struct {
     /// Lets the required-key sweep short-circuit when nothing is required.
     any_required: bool,
     /// Top-level declared keys the author wrote (by index into `spec.keys`).
-    seen: std.bit_set.IntegerBitSet(Plugin.MAX_FORM_KEYS),
+    seen: std.bit_set.Integer(Plugin.MAX_FORM_KEYS),
     /// Variant-only declared keys the author wrote (by index into the
     /// resolved variant's `keys`). Empty until the discriminant resolves.
-    seen_variant: std.bit_set.IntegerBitSet(Plugin.MAX_FORM_KEYS),
+    seen_variant: std.bit_set.Integer(Plugin.MAX_FORM_KEYS),
     /// Index into `spec.variants` of the resolved variant, or null when
     /// the discriminant kvpair is absent and no overlay default applies.
     /// The variant's `:when` text is rendered from it only where a
@@ -5031,9 +5025,9 @@ const FormKeysState = struct {
     /// Top-level keys whose author kvpair is omitted but whose overlay
     /// default resolves. Filled by `computeOverlayPresenceBitsets`;
     /// `null` when axis C is off or there's no overlay.
-    overlay_present: ?std.bit_set.IntegerBitSet(Plugin.MAX_FORM_KEYS) = null,
+    overlay_present: ?std.bit_set.Integer(Plugin.MAX_FORM_KEYS) = null,
     /// Variant-key analogue of `overlay_present`.
-    overlay_present_variant: ?std.bit_set.IntegerBitSet(Plugin.MAX_FORM_KEYS) = null,
+    overlay_present_variant: ?std.bit_set.Integer(Plugin.MAX_FORM_KEYS) = null,
     /// The bounded head-set governing this form's `:positional` slot, or
     /// null when the slot is unbounded / untyped / absent. Resolved once
     /// at form entry; `pos_head_counts` is allocated iff this is set.
@@ -5255,8 +5249,7 @@ fn positionalTooManyMsg(
     max: u16,
     got: u16,
 ) Allocator.Error![]const u8 {
-    return try std.fmt.allocPrint(
-        a,
+    return try a.print(
         "form `{s}` accepts at most {d} `{s}` positional child{s}, found {d}",
         .{ form_name, max, head, if (max == 1) "" else "ren", got },
     );
@@ -5271,8 +5264,7 @@ fn positionalMissingMsg(
     min: u16,
     got: u16,
 ) Allocator.Error![]const u8 {
-    return try std.fmt.allocPrint(
-        a,
+    return try a.print(
         "form `{s}` requires at least {d} `{s}` positional child{s}, found {d}",
         .{ form_name, min, head, if (min == 1) "" else "ren", got },
     );
@@ -5346,8 +5338,8 @@ fn validateFormKeys(
         .path = path,
         .options = options,
         .any_required = any_required,
-        .seen = .initEmpty(),
-        .seen_variant = .initEmpty(),
+        .seen = .empty,
+        .seen_variant = .empty,
         .matched_keys = matched_keys,
         .pos_bounds = pos_bounds,
         .pos_head_counts = if (pos_bounds) |hs| try a.alloc(u16, hs.heads.len) else &.{},
@@ -5684,8 +5676,7 @@ fn classifyFlag(is_keyword: bool, got: []const u8, flags: []const Plugin.Positio
 
 /// Prose for `wrong_underlying` when a non-keyword value sits in a flag slot.
 fn flagWrongShapeMsg(a: Allocator, form_name: []const u8) Allocator.Error![]const u8 {
-    return try std.fmt.allocPrint(
-        a,
+    return try a.print(
         "form `{s}` accepts only positional keyword flags here, not a value",
         .{form_name},
     );
@@ -5729,8 +5720,7 @@ fn priorFlagText(tree: *const Ast.Tree, children: []const Ast.NodeIndex, cur: As
 /// Prose for `duplicate_positional_flag`: the repeated flag plus its form.
 /// Shared by the tree and binary walkers.
 fn flagDuplicateMsg(a: Allocator, form_name: []const u8, got: []const u8) Allocator.Error![]const u8 {
-    return try std.fmt.allocPrint(
-        a,
+    return try a.print(
         "positional flag `:{s}` is repeated on form `{s}`",
         .{ got, form_name },
     );
@@ -5748,7 +5738,7 @@ fn flagDuplicateMsg(a: Allocator, form_name: []const u8, got: []const u8) Alloca
 
 /// Prose for `duplicate_key`: the repeated keyword and its form.
 fn duplicateKeyMsg(a: Allocator, form_name: []const u8, key: []const u8) Allocator.Error![]const u8 {
-    return try std.fmt.allocPrint(a, "duplicate keyword `:{s}` in form `{s}`", .{ key, form_name });
+    return try a.print("duplicate keyword `:{s}` in form `{s}`", .{ key, form_name });
 }
 
 /// Discriminant context for an `unknown_key` message. `.needs_discriminant`
@@ -5771,8 +5761,7 @@ fn unknownKeywordMsg(
     ctx: UnknownKeyContext,
 ) Allocator.Error![]const u8 {
     switch (ctx) {
-        .needs_discriminant => |dname| return try std.fmt.allocPrint(
-            a,
+        .needs_discriminant => |dname| return try a.print(
             "unknown keyword `:{s}` in form `{s}` — `:{s}` must be set before variant-only keys",
             .{ key, form_name, dname },
         ),
@@ -5813,9 +5802,8 @@ fn positionalNotAllowedMsg(
     bare_keyword: ?[]const u8,
 ) Allocator.Error![]const u8 {
     const kw = bare_keyword orelse
-        return try std.fmt.allocPrint(a, "form `{s}` does not accept positional children", .{form_name});
-    return try std.fmt.allocPrint(
-        a,
+        return try a.print("form `{s}` does not accept positional children", .{form_name});
+    return try a.print(
         "form `{s}` does not accept positional children — `:{s}` has no value, so it is a bare keyword, not a keyword pair",
         .{ form_name, kw },
     );
@@ -5823,18 +5811,17 @@ fn positionalNotAllowedMsg(
 
 /// Prose for `missing_discriminant_key`.
 fn missingDiscriminantMsg(a: Allocator, form_name: []const u8, dname: []const u8) Allocator.Error![]const u8 {
-    return try std.fmt.allocPrint(a, "form `{s}` is missing required discriminant `:{s}`", .{ form_name, dname });
+    return try a.print("form `{s}` is missing required discriminant `:{s}`", .{ form_name, dname });
 }
 
 /// Prose for the top-level `missing_required_key`.
 fn missingRequiredKeyMsg(a: Allocator, form_name: []const u8, key: []const u8) Allocator.Error![]const u8 {
-    return try std.fmt.allocPrint(a, "form `{s}` is missing required keyword `:{s}`", .{ form_name, key });
+    return try a.print("form `{s}` is missing required keyword `:{s}`", .{ form_name, key });
 }
 
 /// Prose for the variant `missing_required_key` (names the active `:when`).
 fn missingRequiredVariantKeyMsg(a: Allocator, form_name: []const u8, when: []const u8, key: []const u8) Allocator.Error![]const u8 {
-    return try std.fmt.allocPrint(
-        a,
+    return try a.print(
         "form `{s}` (variant `:when {s}`) is missing required keyword `:{s}`",
         .{ form_name, when, key },
     );
@@ -5864,7 +5851,7 @@ fn emitMissingDiscriminant(st: *FormKeysState) Allocator.Error!void {
 fn computeOverlayPresenceBitsets(st: *FormKeysState) void {
     if (!st.options.axes.exclusive_group) return;
     const overlay = st.options.overlay orelse return;
-    var op = std.bit_set.IntegerBitSet(Plugin.MAX_FORM_KEYS).initEmpty();
+    var op = std.bit_set.Integer(Plugin.MAX_FORM_KEYS).empty;
     for (st.spec.keys, 0..) |k, ki| {
         if (ki >= Plugin.MAX_FORM_KEYS) break;
         if (st.seen.isSet(ki)) continue;
@@ -5875,7 +5862,7 @@ fn computeOverlayPresenceBitsets(st: *FormKeysState) void {
     st.overlay_present = op;
     if (st.resolved_variant_idx) |vi| {
         const vs = st.spec.variants.?;
-        var opv = std.bit_set.IntegerBitSet(Plugin.MAX_FORM_KEYS).initEmpty();
+        var opv = std.bit_set.Integer(Plugin.MAX_FORM_KEYS).empty;
         for (vs[vi].keys, 0..) |vk, vki| {
             if (vki >= Plugin.MAX_FORM_KEYS) break;
             if (st.seen_variant.isSet(vki)) continue;
@@ -6023,9 +6010,9 @@ fn checkEffectiveRefLookups(
     hdr: Ast.FormHeader,
     path: []const []const u8,
     overlay: *const MaterializedDefaults.MaterializedDefaults,
-    seen: std.bit_set.IntegerBitSet(Plugin.MAX_FORM_KEYS),
+    seen: std.bit_set.Integer(Plugin.MAX_FORM_KEYS),
     resolved_variant_idx: ?usize,
-    seen_variant: std.bit_set.IntegerBitSet(Plugin.MAX_FORM_KEYS),
+    seen_variant: std.bit_set.Integer(Plugin.MAX_FORM_KEYS),
 ) Allocator.Error!void {
     for (spec.keys, 0..) |k, ki| {
         if (ki < Plugin.MAX_FORM_KEYS and seen.isSet(ki)) continue;
@@ -6119,8 +6106,7 @@ fn maybeEmitEffectiveRefMiss(
     try step_path.append(a, try a.dupe(u8, "default"));
     const default_path = try step_path.toOwnedSlice(a);
 
-    const msg = try std.fmt.allocPrint(
-        a,
+    const msg = try a.print(
         "form `{s}` keyword `:{s}` default `{s}` does not name a `({s} …)` instance",
         .{ form_name, key.name, got, canonical },
     );
@@ -6149,7 +6135,7 @@ fn keyInExclusiveGroup(groups: []const Plugin.ExclusiveGroup, name: []const u8) 
 fn alternativePresentTree(
     alt: Plugin.Alternative,
     keys: []const Plugin.KeySpec,
-    seen: std.bit_set.IntegerBitSet(Plugin.MAX_FORM_KEYS),
+    seen: std.bit_set.Integer(Plugin.MAX_FORM_KEYS),
 ) bool {
     if (alt.keys.len == 0) return false;
     for (alt.keys) |alt_key| {
@@ -6167,7 +6153,7 @@ fn alternativePresentTree(
 fn alternativePartiallyPresentTree(
     alt: Plugin.Alternative,
     keys: []const Plugin.KeySpec,
-    seen: std.bit_set.IntegerBitSet(Plugin.MAX_FORM_KEYS),
+    seen: std.bit_set.Integer(Plugin.MAX_FORM_KEYS),
 ) bool {
     if (alt.keys.len <= 1) return false;
     var any_set = false;
@@ -6195,8 +6181,8 @@ fn alternativePartiallyPresentTree(
 fn alternativeDefaultResolved(
     alt: Plugin.Alternative,
     keys: []const Plugin.KeySpec,
-    seen: std.bit_set.IntegerBitSet(Plugin.MAX_FORM_KEYS),
-    overlay_present: std.bit_set.IntegerBitSet(Plugin.MAX_FORM_KEYS),
+    seen: std.bit_set.Integer(Plugin.MAX_FORM_KEYS),
+    overlay_present: std.bit_set.Integer(Plugin.MAX_FORM_KEYS),
 ) bool {
     if (alt.keys.len == 0) return false;
     var saw_default = false;
@@ -6241,11 +6227,11 @@ fn emitDependentKeyDiagnostics(
     a: Allocator,
     diags: *std.ArrayList(Diagnostic),
     keys: []const Plugin.KeySpec,
-    seen: std.bit_set.IntegerBitSet(Plugin.MAX_FORM_KEYS),
-    overlay_present: ?std.bit_set.IntegerBitSet(Plugin.MAX_FORM_KEYS),
+    seen: std.bit_set.Integer(Plugin.MAX_FORM_KEYS),
+    overlay_present: ?std.bit_set.Integer(Plugin.MAX_FORM_KEYS),
     base_keys: ?[]const Plugin.KeySpec,
-    base_seen: ?std.bit_set.IntegerBitSet(Plugin.MAX_FORM_KEYS),
-    base_overlay_present: ?std.bit_set.IntegerBitSet(Plugin.MAX_FORM_KEYS),
+    base_seen: ?std.bit_set.Integer(Plugin.MAX_FORM_KEYS),
+    base_overlay_present: ?std.bit_set.Integer(Plugin.MAX_FORM_KEYS),
     form_name: []const u8,
     /// The active variant when sweeping a variant's keys, null for the
     /// form's common keys. Rendered only into a message.
@@ -6283,8 +6269,8 @@ fn emitDependentKeyDiagnostics(
 /// overlay resolved a default for it (axis C; `null` on the binary path).
 fn keyPresent(
     idx: usize,
-    seen: std.bit_set.IntegerBitSet(Plugin.MAX_FORM_KEYS),
-    overlay_present: ?std.bit_set.IntegerBitSet(Plugin.MAX_FORM_KEYS),
+    seen: std.bit_set.Integer(Plugin.MAX_FORM_KEYS),
+    overlay_present: ?std.bit_set.Integer(Plugin.MAX_FORM_KEYS),
 ) bool {
     if (seen.isSet(idx)) return true;
     if (overlay_present) |op| return op.isSet(idx);
@@ -6299,8 +6285,8 @@ fn keyPresent(
 fn requirementPresent(
     name: []const u8,
     keys: []const Plugin.KeySpec,
-    seen: std.bit_set.IntegerBitSet(Plugin.MAX_FORM_KEYS),
-    overlay_present: ?std.bit_set.IntegerBitSet(Plugin.MAX_FORM_KEYS),
+    seen: std.bit_set.Integer(Plugin.MAX_FORM_KEYS),
+    overlay_present: ?std.bit_set.Integer(Plugin.MAX_FORM_KEYS),
 ) bool {
     for (keys, 0..) |k, i| {
         if (i >= Plugin.MAX_FORM_KEYS) break;
@@ -6345,8 +6331,8 @@ fn emitExclusiveGroupDiagnostics(
     diags: *std.ArrayList(Diagnostic),
     groups: []const Plugin.ExclusiveGroup,
     keys: []const Plugin.KeySpec,
-    seen: std.bit_set.IntegerBitSet(Plugin.MAX_FORM_KEYS),
-    overlay_present: ?std.bit_set.IntegerBitSet(Plugin.MAX_FORM_KEYS),
+    seen: std.bit_set.Integer(Plugin.MAX_FORM_KEYS),
+    overlay_present: ?std.bit_set.Integer(Plugin.MAX_FORM_KEYS),
     form_name: []const u8,
     /// The active variant when sweeping a variant's groups, null for the
     /// form's common groups. Rendered only into a message.
@@ -6495,7 +6481,7 @@ fn formatExclusiveBundleMessage(
     variant: ?*const Plugin.Variant,
     alt: Plugin.Alternative,
     keys: []const Plugin.KeySpec,
-    seen: std.bit_set.IntegerBitSet(Plugin.MAX_FORM_KEYS),
+    seen: std.bit_set.Integer(Plugin.MAX_FORM_KEYS),
 ) Allocator.Error![]u8 {
     var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(a);
@@ -6597,9 +6583,9 @@ fn emitUnknown(
     namespace: ?[]const u8,
 ) Allocator.Error!void {
     const msg = if (namespace) |ns|
-        try std.fmt.allocPrint(a, "unknown form `{s}/{s}`", .{ ns, head })
+        try a.print("unknown form `{s}/{s}`", .{ ns, head })
     else
-        try std.fmt.allocPrint(a, "unknown form `{s}`", .{head});
+        try a.print("unknown form `{s}`", .{head});
     try emit(a, diags, span, path, .err, .unknown_form, msg);
 }
 
@@ -6675,8 +6661,7 @@ fn emitResolveError(
 ) Allocator.Error!void {
     switch (err) {
         .mixed => |m| {
-            const msg = try std.fmt.allocPrint(
-                a,
+            const msg = try a.print(
                 "expression `{s}` mixes positional and labeled arguments — pick one calling style",
                 .{func.name},
             );
@@ -6684,8 +6669,7 @@ fn emitResolveError(
         },
         .labels_not_supported => |ls| {
             const child_path = try appendStep(a, path, ls.key);
-            const msg = try std.fmt.allocPrint(
-                a,
+            const msg = try a.print(
                 "expression `{s}` does not accept keyword argument `:{s}`",
                 .{ func.name, ls.key },
             );
@@ -6693,8 +6677,7 @@ fn emitResolveError(
         },
         .unknown_label => |ul| {
             const child_path = try appendStep(a, path, ul.key);
-            const msg = try std.fmt.allocPrint(
-                a,
+            const msg = try a.print(
                 "expression `{s}` has no parameter named `{s}`",
                 .{ func.name, ul.key },
             );
@@ -6702,16 +6685,14 @@ fn emitResolveError(
         },
         .duplicate_label => |dl| {
             const child_path = try appendStep(a, path, dl.key);
-            const msg = try std.fmt.allocPrint(
-                a,
+            const msg = try a.print(
                 "duplicate label `:{s}` in call to `{s}`",
                 .{ dl.key, func.name },
             );
             try emit(a, diags, dl.span, child_path, .err, .expr_duplicate_label, msg);
         },
         .missing_label => |ml| {
-            const msg = try std.fmt.allocPrint(
-                a,
+            const msg = try a.print(
                 "expression `{s}` requires labeled argument `:{s}`",
                 .{ func.name, ml.name },
             );
@@ -6729,12 +6710,11 @@ fn emitArity(
     actual: usize,
 ) Allocator.Error!void {
     const expected = switch (func.arity) {
-        .fixed => |k| try std.fmt.allocPrint(a, "exactly {d}", .{k}),
-        .at_least => |k| try std.fmt.allocPrint(a, "at least {d}", .{k}),
-        .range => |r| try std.fmt.allocPrint(a, "{d}..{d}", .{ r.min, r.max }),
+        .fixed => |k| try a.print("exactly {d}", .{k}),
+        .at_least => |k| try a.print("at least {d}", .{k}),
+        .range => |r| try a.print("{d}..{d}", .{ r.min, r.max }),
     };
-    const msg = try std.fmt.allocPrint(
-        a,
+    const msg = try a.print(
         "expression `{s}` expects {s} argument(s), got {d}",
         .{ func.name, expected, actual },
     );
@@ -7541,7 +7521,7 @@ fn renderNumericSpelling(a: Allocator, sv: ScalarView) Allocator.Error![]const u
     const unit = sv.unit orelse return "";
     const magnitude = if (sv.numeric) |n| n.toF64() else return "";
     if (Spelling.keyOf(magnitude)) |key| return Spelling.canonical(a, key, unit);
-    return std.fmt.allocPrint(a, "{d}{s}", .{ magnitude, unit });
+    return a.print("{d}{s}", .{ magnitude, unit });
 }
 
 /// Shared refinement matcher for the number / string / symbol axes (plus the
@@ -8002,7 +7982,7 @@ fn writeSlotPrefix(
         },
         .expr_arg => |i| {
             try buf.appendSlice(a, "argument ");
-            const piece = try std.fmt.allocPrint(a, "{d}", .{i});
+            const piece = try a.print("{d}", .{i});
             try buf.appendSlice(a, piece);
         },
     }
@@ -8095,7 +8075,7 @@ fn describeNode(
         .time => try buf.appendSlice(a, "time"),
         .vector => {
             const elems = tree.vectorElements(idx);
-            const piece = try std.fmt.allocPrint(a, "vector of length {d}", .{elems.len});
+            const piece = try a.print("vector of length {d}", .{elems.len});
             try buf.appendSlice(a, piece);
         },
         .form => try buf.appendSlice(a, "form"),
@@ -8148,7 +8128,7 @@ fn describeFail(
         // Per-path: recurse into the nested element failure (the binary path
         // emits per-element instead and never wraps).
         .element_at => |e| {
-            const piece = try std.fmt.allocPrint(a, "element [{d}]: ", .{e.index});
+            const piece = try a.print("element [{d}]: ", .{e.index});
             try buf.appendSlice(a, piece);
             try describeFail(a, buf, tree, e.leaf, e.fail.*);
         },
@@ -8169,15 +8149,15 @@ fn describeFailCommon(
     switch (fail) {
         .wrong_underlying, .element_at => unreachable, // caller-handled (per-path)
         .wrong_vector_len => |w| {
-            const piece = try std.fmt.allocPrint(a, "got vector of length {d}", .{w.got});
+            const piece = try a.print("got vector of length {d}", .{w.got});
             try buf.appendSlice(a, piece);
         },
         .vector_too_short => |v| {
-            const piece = try std.fmt.allocPrint(a, "got vector of length {d}, below :min-len {d}", .{ v.got, v.min_len });
+            const piece = try a.print("got vector of length {d}, below :min-len {d}", .{ v.got, v.min_len });
             try buf.appendSlice(a, piece);
         },
         .vector_too_long => |v| {
-            const piece = try std.fmt.allocPrint(a, "got vector of length {d}, above :max-len {d}", .{ v.got, v.max_len });
+            const piece = try a.print("got vector of length {d}, above :max-len {d}", .{ v.got, v.max_len });
             try buf.appendSlice(a, piece);
         },
         .unit_missing => |allowed| {
@@ -8261,7 +8241,7 @@ fn describeFailCommon(
         .number_at_or_below_exclusive_min => |nf| try writeNumericFail(a, buf, "must be strictly greater than", nf),
         .number_at_or_above_exclusive_max => |nf| try writeNumericFail(a, buf, "must be strictly less than", nf),
         .number_not_integer => |v| {
-            const piece = try std.fmt.allocPrint(a, "value {d} is not an integer", .{v});
+            const piece = try a.print("value {d} is not an integer", .{v});
             try buf.appendSlice(a, piece);
         },
         .number_not_multiple => |nf| try writeNumericFail(a, buf, "is not a multiple of", nf),
@@ -8273,32 +8253,28 @@ fn describeFailCommon(
         },
         .repr_out_of_range => |r| try writeReprFail(a, buf, r),
         .string_too_short => |s| {
-            const piece = try std.fmt.allocPrint(
-                a,
+            const piece = try a.print(
                 "string length {d} is below :min-len {d}",
                 .{ s.got, s.min_len },
             );
             try buf.appendSlice(a, piece);
         },
         .string_too_long => |s| {
-            const piece = try std.fmt.allocPrint(
-                a,
+            const piece = try a.print(
                 "string length {d} is above :max-len {d}",
                 .{ s.got, s.max_len },
             );
             try buf.appendSlice(a, piece);
         },
         .string_format_mismatch => |s| {
-            const piece = try std.fmt.allocPrint(
-                a,
+            const piece = try a.print(
                 "string \"{s}\" does not satisfy :format `{s}`",
                 .{ s.got, s.format },
             );
             try buf.appendSlice(a, piece);
         },
         .string_pattern_mismatch => |s| {
-            const piece = try std.fmt.allocPrint(
-                a,
+            const piece = try a.print(
                 "string \"{s}\" does not match :pattern `{s}`",
                 .{ s.got, s.pattern },
             );
@@ -8313,7 +8289,7 @@ fn writeNumericFail(
     relation: []const u8,
     nf: MatchFail.NumericFail,
 ) Allocator.Error!void {
-    const piece = try std.fmt.allocPrint(a, "value {d} {s} {d}", .{ nf.value, relation, nf.bound });
+    const piece = try a.print("value {d} {s} {d}", .{ nf.value, relation, nf.bound });
     try buf.appendSlice(a, piece);
     if (nf.unit) |u| {
         try buf.appendSlice(a, u);
@@ -8329,13 +8305,11 @@ fn writeReprFail(
     rf: anytype,
 ) Allocator.Error!void {
     const piece = switch (rf.reason) {
-        .not_integer => try std.fmt.allocPrint(
-            a,
+        .not_integer => try a.print(
             "value {d} is not an integer — :repr `{s}` requires a whole number",
             .{ rf.value, @tagName(rf.repr) },
         ),
-        .out_of_range => try std.fmt.allocPrint(
-            a,
+        .out_of_range => try a.print(
             "value {d} is out of range for :repr `{s}`",
             .{ rf.value, @tagName(rf.repr) },
         ),
@@ -8653,7 +8627,7 @@ fn emitUnionAmbiguousCore(
     try buf.appendSlice(a, "symbol `");
     try buf.appendSlice(a, text);
     try buf.appendSlice(a, "` resolves in ");
-    try buf.appendSlice(a, try std.fmt.allocPrint(a, "{d}", .{claimants.items.len}));
+    try buf.appendSlice(a, try a.print("{d}", .{claimants.items.len}));
     try buf.appendSlice(a, " alternatives of `");
     try buf.appendSlice(a, kind.name);
     try buf.appendSlice(a, "` — ");
@@ -9085,7 +9059,7 @@ const FrameValidate = union(enum) {
         head_span: ?Ast.Span,
         iter: BinaryCursor.ChildIter,
         spec_state: SpecState,
-        seen_keys: std.bit_set.IntegerBitSet(Plugin.MAX_FORM_KEYS),
+        seen_keys: std.bit_set.Integer(Plugin.MAX_FORM_KEYS),
         dup_keys: std.ArrayList([]const u8),
         /// Positional keyword-flag texts seen so far on this form (arena-
         /// owned). Mirrors `dup_keys` for `flag_set` slots: drives
@@ -9129,7 +9103,7 @@ const FrameValidate = union(enum) {
         /// kvpair lookups consult `seen_variant_keys` for variant-only
         /// keys; the form-end sweep uses these to emit variant required-
         /// key diagnostics.
-        seen_variant_keys: std.bit_set.IntegerBitSet(Plugin.MAX_FORM_KEYS) = .initEmpty(),
+        seen_variant_keys: std.bit_set.Integer(Plugin.MAX_FORM_KEYS) = .empty,
         /// Index into `spec.variants` of the variant the discriminant
         /// selected, carried across iterations of the same form; the
         /// `:when` text is rendered from it only into a message.
@@ -9665,7 +9639,7 @@ fn scheduleFormWalkValidate(
         .head_span = fv.head_span,
         .iter = fv.children,
         .spec_state = spec_state,
-        .seen_keys = std.bit_set.IntegerBitSet(Plugin.MAX_FORM_KEYS).initEmpty(),
+        .seen_keys = std.bit_set.Integer(Plugin.MAX_FORM_KEYS).empty,
         .dup_keys = .empty,
         .seen_flags = .empty,
         .argc = argc,
@@ -9984,8 +9958,7 @@ fn processFormWalkValidate(
                         }
                     }
                 } else {
-                    try emit(a, diags, entry.key_span orelse ZERO_SPAN, child_base, .err, .expr_kvpair_not_allowed, try std.fmt.allocPrint(
-                        a,
+                    try emit(a, diags, entry.key_span orelse ZERO_SPAN, child_base, .err, .expr_kvpair_not_allowed, try a.print(
                         "expression `{s}` does not accept keyword argument `:{s}`",
                         .{ func.name, entry.key.? },
                     ));
@@ -10287,7 +10260,7 @@ fn processVectorWalkValidate(
 /// Append one `element [idx]: ` segment to an accumulated wrap prefix, using
 /// the exact shape the Tree walker's `describeFail` `.element_at` arm emits.
 fn appendElementPrefix(a: Allocator, prev: []const u8, idx: u32) Allocator.Error![]const u8 {
-    return std.fmt.allocPrint(a, "{s}element [{d}]: ", .{ prev, idx });
+    return a.print("{s}element [{d}]: ", .{ prev, idx });
 }
 
 // ---------------------------------------------------------------------------
@@ -10721,7 +10694,7 @@ fn describeNodeBinary(
         .date => try buf.appendSlice(a, "date"),
         .time => try buf.appendSlice(a, "time"),
         .vector => {
-            const piece = try std.fmt.allocPrint(a, "vector of length {d}", .{extras.vec_len});
+            const piece = try a.print("vector of length {d}", .{extras.vec_len});
             try buf.appendSlice(a, piece);
         },
         .form => try buf.appendSlice(a, "form"),

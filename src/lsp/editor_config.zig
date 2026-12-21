@@ -149,7 +149,7 @@ pub fn parse(
 
     const path = try normalizeConfigPath(a, config_path);
     const config_uri = try uri.pathToFileUri(a, path);
-    const owned_source = try a.dupeZ(u8, source);
+    const owned_source = try a.dupeSentinel(u8, source, 0);
 
     var tree = try sjon.Parser.parse(a, owned_source);
     defer tree.deinit();
@@ -213,12 +213,12 @@ fn loadFailure(gpa: Allocator, config_path: []const u8) Allocator.Error!Config {
 
     const path = try normalizeConfigPath(a, config_path);
     const config_uri = try uri.pathToFileUri(a, path);
-    const source = try a.dupeZ(u8, "");
+    const source = try a.dupeSentinel(u8, "", 0);
 
     var diagnostics: std.ArrayList(Diagnostic) = .empty;
     try diagnostics.append(a, .{
         .code = codes.config_read,
-        .message = try std.fmt.allocPrint(a, "unable to read editor configuration `{s}`", .{path}),
+        .message = try a.print("unable to read editor configuration `{s}`", .{path}),
         .span = .{ .start = 0, .end = 0 },
     });
     const diagnostic_slice = try diagnostics.toOwnedSlice(a);
@@ -312,8 +312,7 @@ fn walkConfig(
                 diagnostics,
                 codes.config_unknown_field,
                 kv.key_span,
-                try std.fmt.allocPrint(
-                    a,
+                try a.print(
                     "unknown `(sjon-lsp ...)` key `:{s}`",
                     .{kv.key},
                 ),
@@ -478,7 +477,7 @@ fn readBundle(
                     diagnostics,
                     codes.config_duplicate_bundle,
                     span,
-                    try std.fmt.allocPrint(a, "duplicate bundle name `{s}`", .{text}),
+                    try a.print("duplicate bundle name `{s}`", .{text}),
                     prior.span,
                     "first bundle with this name declared here",
                 );
@@ -500,7 +499,7 @@ fn readBundle(
                 diagnostics,
                 codes.config_unknown_field,
                 kv.key_span,
-                try std.fmt.allocPrint(a, "unknown `(bundle ...)` key `:{s}`", .{kv.key}),
+                try a.print("unknown `(bundle ...)` key `:{s}`", .{kv.key}),
             );
             valid = false;
         }
@@ -576,7 +575,7 @@ fn readPatterns(
                 diagnostics,
                 codes.config_pattern,
                 span,
-                try std.fmt.allocPrint(a, "invalid file pattern \"{s}\": {s}", .{ text, problem }),
+                try a.print("invalid file pattern \"{s}\": {s}", .{ text, problem }),
             );
             ok = false;
             continue;
@@ -632,7 +631,7 @@ fn readManifests(
                 diagnostics,
                 codes.config_path,
                 span,
-                try std.fmt.allocPrint(a, "invalid manifest path \"{s}\": {s}", .{ text, problem }),
+                try a.print("invalid manifest path \"{s}\": {s}", .{ text, problem }),
             );
             ok = false;
             continue;
@@ -647,7 +646,7 @@ fn readManifests(
                 diagnostics,
                 codes.config_duplicate_source,
                 span,
-                try std.fmt.allocPrint(a, "repeated manifest source `{s}` in one bundle", .{normalized}),
+                try a.print("repeated manifest source `{s}` in one bundle", .{normalized}),
                 prior.span,
                 "first occurrence of this source in the bundle",
             );
@@ -745,7 +744,7 @@ fn markKey(
             diagnostics,
             codes.config_duplicate_key,
             span,
-            try std.fmt.allocPrint(a, "duplicate key `:{s}`", .{key}),
+            try a.print("duplicate key `:{s}`", .{key}),
             prior.span,
             "first key declared here",
         );
@@ -840,8 +839,7 @@ test "editor config: accepts version one and an empty bundles vector" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "sjon-lsp.sjon", .data = src });
-    const path = try std.fmt.allocPrint(
-        testing.allocator,
+    const path = try testing.allocator.print(
         ".zig-cache/tmp/{s}/sjon-lsp.sjon",
         .{&tmp.sub_path},
     );
@@ -1075,19 +1073,18 @@ test "editor config: rejects URL paths environment-free glob paths and NUL" {
 }
 
 test "editor config: rejects Glob-only metacharacters and embedded recursive stars" {
-    const over = "a" ** (sjon.Glob.MAX_PATTERN_LEN + 1);
-    const long_quoted = try std.fmt.allocPrint(testing.allocator, "\"{s}\"", .{over});
+    const over: [sjon.Glob.MAX_PATTERN_LEN + 1]u8 = @splat('a');
+    const long_quoted = try testing.allocator.print("\"{s}\"", .{&over});
     defer testing.allocator.free(long_quoted);
 
-    const src = try std.fmt.allocPrintSentinel(
-        testing.allocator,
+    const src = try testing.allocator.printSentinel(
         "(sjon-lsp :version 1 :bundles [" ++
             "  (bundle :name a :files [" ++
             "    \"\" \"file?.sjon\" \"{{a,b}}.sjon\" \"a[bc].sjon\"" ++
             "    \"a**/b.sjon\" \"a/***.sjon\" \"**a/b.sjon\" \"{s}\"]" ++
             "   :manifests [\"m.sjon\"])" ++
             "])",
-        .{over},
+        .{&over},
         0,
     );
     defer testing.allocator.free(src);

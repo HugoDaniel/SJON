@@ -95,8 +95,17 @@ test "isWellFormed accepts canonical, rejects malformed" {
     try testing.expect(!isWellFormed("sha256-"));
 }
 
+/// Comptime string repetition — the 0.17.1 replacement for the removed
+/// `unit ** n` operator for multi-byte units (`@splat` covers single
+/// bytes only). Comptime parameters, so calls compose with `++`.
+fn repeat(comptime unit: []const u8, comptime n: usize) [unit.len * n]u8 {
+    var buf: [unit.len * n]u8 = undefined;
+    for (0..n) |i| @memcpy(buf[i * unit.len ..][0..unit.len], unit);
+    return buf;
+}
+
 test "parse returns 32 raw bytes for a canonical pin" {
-    const bytes = parse("sha256-" ++ ("ab" ** 32)) orelse return error.TestUnexpectedResult;
+    const bytes = parse("sha256-" ++ repeat("ab", 32)) orelse return error.TestUnexpectedResult;
     try testing.expectEqual(@as(usize, 32), bytes.len);
     for (bytes) |b| try testing.expectEqual(@as(u8, 0xab), b);
     // Malformed pins parse to null (isWellFormed gate).
@@ -105,9 +114,9 @@ test "parse returns 32 raw bytes for a canonical pin" {
 }
 
 test "renderDigest produces the canonical pin" {
-    const digest = [_]u8{0xab} ** Sha256.digest_length;
+    const digest: [Sha256.digest_length]u8 = @splat(0xab);
     const pin = renderDigest(digest);
-    try testing.expectEqualStrings("sha256-" ++ ("ab" ** 32), &pin);
+    try testing.expectEqualStrings("sha256-" ++ repeat("ab", 32), &pin);
 }
 
 test "parse and renderDigest round-trip" {
@@ -119,7 +128,7 @@ test "parse and renderDigest round-trip" {
     try testing.expectEqualSlices(u8, &digest, &parsed);
 
     // pin → digest → pin
-    const canonical = "sha256-" ++ ("3c" ** 32);
+    const canonical = "sha256-" ++ repeat("3c", 32);
     const back = renderDigest(parse(canonical) orelse return error.TestUnexpectedResult);
     try testing.expectEqualStrings(canonical, &back);
 }

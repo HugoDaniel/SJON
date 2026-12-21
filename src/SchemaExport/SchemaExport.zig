@@ -568,8 +568,7 @@ fn lowerForm(
                 try warnings.append(a, .{
                     .code = .local_form_outside_head_set,
                     .severity = .warn,
-                    .message = try std.fmt.allocPrint(
-                        a,
+                    .message = try a.print(
                         "positional slot-local form `{s}` on `{s}` is outside the slot's head-set, so no child can ever reach it — add `{s}` to the head-set or delete the local",
                         .{ lf.name, form.name, lf.name },
                     ),
@@ -583,12 +582,10 @@ fn lowerForm(
         try warnings.append(a, .{
             .code = .local_forms_emitted_inline,
             .severity = .info,
-            .message = if (head_set) |refs| try std.fmt.allocPrint(
-                a,
+            .message = if (head_set) |refs| try a.print(
                 "positional slot on form `{s}` declares {d} local form(s) behind a {d}-head head-set — emitted as a closed inline union with no global fallback branch; a head outside the set is `not_head_member`",
                 .{ form.name, form.local_forms.len, refs.len },
-            ) else try std.fmt.allocPrint(
-                a,
+            ) else try a.print(
                 "positional slot on form `{s}` declares {d} local form(s) — emitted as an inline union plus the additive global fallback (an open generic branch in JSON Schema, an enumerated-plus-qualified arm in TypeScript); local-first/global resolution order is SJON-only",
                 .{ form.name, form.local_forms.len },
             ),
@@ -637,8 +634,7 @@ fn lowerForm(
             try warnings.append(a, .{
                 .code = .variants_emitted_via_if_then,
                 .severity = .info,
-                .message = try std.fmt.allocPrint(
-                    a,
+                .message = try a.print(
                     "discriminated form `{s}` — variants emitted as allOf+if/then; source-order (variant keys must follow the discriminant) is not enforced by JSON Schema",
                     .{form.name},
                 ),
@@ -660,8 +656,7 @@ fn lowerForm(
         try warnings.append(a, .{
             .code = .exclusive_group_unenforceable,
             .severity = .info,
-            .message = try std.fmt.allocPrint(
-                a,
+            .message = try a.print(
                 "form `{s}` exclusive groups emitted structurally (`oneOf` for exactly_one, `not:{{allOf}}` for at_most_one); source-order constraints between variant keys and discriminants remain SJON-only",
                 .{form.name},
             ),
@@ -672,8 +667,7 @@ fn lowerForm(
             try warnings.append(a, .{
                 .code = .multi_key_exclusive_emitted,
                 .severity = .info,
-                .message = try std.fmt.allocPrint(
-                    a,
+                .message = try a.print(
                     "form `{s}` has at least one multi-key bundle in an exclusive group; emitted as `{{required: [<bundle>]}}` per bundle. Bundle atomicity (partial bundles fail) requires SJON-aware runtime validation",
                     .{form.name},
                 ),
@@ -740,8 +734,7 @@ fn lowerKey(
         try warnings.append(a, .{
             .code = .local_forms_emitted_inline,
             .severity = .info,
-            .message = try std.fmt.allocPrint(
-                a,
+            .message = try a.print(
                 "slot `:{s}` on form `{s}` declares {d} local form(s) — emitted as an inline union plus the additive global fallback (an open generic branch in JSON Schema, an enumerated-plus-qualified arm in TypeScript); local-first/global resolution order is SJON-only",
                 .{ key.name, form.name, key.local_forms.len },
             ),
@@ -853,8 +846,7 @@ fn lowerValueType(
             try warnings.append(a, .{
                 .code = .expression_slot_annotation_only,
                 .severity = .info,
-                .message = try std.fmt.allocPrint(
-                    a,
+                .message = try a.print(
                     "slot declared as `expr` — schema validates `$expr` envelope only",
                     .{},
                 ),
@@ -883,8 +875,7 @@ fn resolveNamedShape(
         try warnings.append(a, .{
             .code = .aggregate_phase_error,
             .severity = .err,
-            .message = try std.fmt.allocPrint(
-                a,
+            .message = try a.print(
                 "value-type reference `{s}` nests deeper than {d} named resolutions — a value-kind that refers to itself",
                 .{ display, MAX_NAMED_RESOLVE_DEPTH },
             ),
@@ -910,8 +901,7 @@ fn resolveNamedShape(
             try warnings.append(a, .{
                 .code = .aggregate_phase_error,
                 .severity = .err,
-                .message = try std.fmt.allocPrint(
-                    a,
+                .message = try a.print(
                     "value-type reference `{s}` does not resolve to any value-kind",
                     .{display},
                 ),
@@ -933,7 +923,7 @@ fn resolveNamedShape(
 /// echoes the user's surface text.
 fn formatQualified(a: Allocator, name: []const u8, namespace: ?[]const u8) Error![]const u8 {
     if (namespace) |ns| {
-        return try std.fmt.allocPrint(a, "{s}/{s}", .{ ns, name });
+        return try a.print("{s}/{s}", .{ ns, name });
     }
     return try a.dupe(u8, name);
 }
@@ -980,12 +970,10 @@ fn lowerValueKind(
         try warnings.append(a, .{
             .code = .cross_ref_unenforceable,
             .severity = .warn,
-            .message = if (cr.provider) |p| try std.fmt.allocPrint(
-                a,
+            .message = if (cr.provider) |p| try a.print(
                 "value-kind `{s}` cross-ref: schema validates symbol shape only; the member set is extracted from each target's `:{s}` string by provider `{s}` during validation, so it is not knowable at export time",
                 .{ vk.name, cr.source_key, p },
-            ) else try std.fmt.allocPrint(
-                a,
+            ) else try a.print(
                 "value-kind `{s}` cross-ref: schema validates symbol shape only; closed-set membership requires SJON-aware validator",
                 .{vk.name},
             ),
@@ -999,8 +987,7 @@ fn lowerValueKind(
             // and `acyclic` are identity-only (the loader rejects a
             // non-default `name-key` beside a provider, and cycle edges
             // need per-name declaration sites the provider route lacks).
-            .message = if (cr.provider) |p| try std.fmt.allocPrint(
-                a,
+            .message = if (cr.provider) |p| try a.print(
                 "value-kind `{s}` cross-ref annotation surfaces target-form=`{s}` provider=`{s}` source-key=`{s}` scope-form=`{s}`; none are enforceable by JSON Schema",
                 .{
                     vk.name,
@@ -1009,8 +996,7 @@ fn lowerValueKind(
                     cr.source_key,
                     if (cr.scope_form) |sf| sf else "",
                 },
-            ) else try std.fmt.allocPrint(
-                a,
+            ) else try a.print(
                 "value-kind `{s}` cross-ref annotation surfaces target-form=`{s}` name-key=`{s}` acyclic={s} scope-form=`{s}`; none are enforceable by JSON Schema",
                 .{
                     vk.name,
@@ -1027,8 +1013,7 @@ fn lowerValueKind(
             try warnings.append(a, .{
                 .code = .acyclic_unenforceable,
                 .severity = .warn,
-                .message = try std.fmt.allocPrint(
-                    a,
+                .message = try a.print(
                     "value-kind `{s}` declares `:acyclic true`; cycle detection cannot be enforced by JSON Schema",
                     .{vk.name},
                 ),
@@ -1054,8 +1039,7 @@ fn lowerValueKind(
         try warnings.append(a, .{
             .code = .union_emitted_via_anyof,
             .severity = .info,
-            .message = try std.fmt.allocPrint(
-                a,
+            .message = try a.print(
                 "value-kind `{s}` union_of emitted as JSON Schema `anyOf` over resolved alternatives; SJON's first-match dispatch order is preserved in `x-sjon-union-alternatives`",
                 .{vk.name},
             ),
@@ -1122,8 +1106,7 @@ fn lowerNumberKind(
         try warnings.append(a, .{
             .code = .number_with_unit_emitted_via_prefix_items,
             .severity = .info,
-            .message = try std.fmt.allocPrint(
-                a,
+            .message = try a.print(
                 "value-kind `{s}` emitted as JSON Schema object with `$num` prefixItems [magnitude, unit] (required={s}, allowed-units={d}); SJON-aware tooling reads the canonical form via the JSON bridge",
                 .{ vk.name, if (u.required) "true" else "false", u.allowed.len },
             ),
@@ -1148,8 +1131,7 @@ fn lowerNumberKind(
             try warnings.append(a, .{
                 .code = .numeric_bounds_emitted_via_min_max,
                 .severity = .info,
-                .message = try std.fmt.allocPrint(
-                    a,
+                .message = try a.print(
                     "value-kind `{s}` numeric bounds emitted via `minimum`/`maximum`/`exclusiveMinimum`/`exclusiveMaximum` (integer={s}); SJON-aware tooling additionally reads `x-sjon-exact-bound` for >2^53 values",
                     .{ vk.name, if (b.integer) "true" else "false" },
                 ),
@@ -1194,8 +1176,7 @@ fn maybeWarnExactIntOverflow(
             try warnings.append(a, .{
                 .code = .numeric_bound_exceeds_double_range,
                 .severity = .info,
-                .message = try std.fmt.allocPrint(
-                    a,
+                .message = try a.print(
                     "value-kind `{s}` min bound {d} exceeds 2^53; non-bigint JSON Schema validators may lose precision — see `x-sjon-exact-bound.min`",
                     .{ vk.name, b.value },
                 ),
@@ -1209,8 +1190,7 @@ fn maybeWarnExactIntOverflow(
             try warnings.append(a, .{
                 .code = .numeric_bound_exceeds_double_range,
                 .severity = .info,
-                .message = try std.fmt.allocPrint(
-                    a,
+                .message = try a.print(
                     "value-kind `{s}` max bound {d} exceeds 2^53; non-bigint JSON Schema validators may lose precision — see `x-sjon-exact-bound.max`",
                     .{ vk.name, b.value },
                 ),
@@ -1234,8 +1214,7 @@ fn lowerStringKind(
         try warnings.append(a, .{
             .code = .string_bounds_emitted_via_keywords,
             .severity = .info,
-            .message = try std.fmt.allocPrint(
-                a,
+            .message = try a.print(
                 "value-kind `{s}` string bounds emitted via `minLength`/`maxLength`/`pattern`/`format`; codepoint-vs-UTF16 length and SJON-deferred regex semantics carry their own caveats",
                 .{vk.name},
             ),
@@ -1314,12 +1293,10 @@ fn lowerFormKind(
                 try warnings.append(a, .{
                     .code = .head_set_member_unresolved,
                     .severity = .err,
-                    .message = if (ambiguous) try std.fmt.allocPrint(
-                        a,
+                    .message = if (ambiguous) try a.print(
                         "head-set member `{s}` on value-kind `{s}` is declared by more than one plugin; qualify it or rename one",
                         .{ n, vk.name },
-                    ) else try std.fmt.allocPrint(
-                        a,
+                    ) else try a.print(
                         "head-set member `{s}` on value-kind `{s}` resolves to no form in scope at this slot — no slot-local `(form :name {s} …)` and no global one",
                         .{ n, vk.name, n },
                     ),
@@ -1353,12 +1330,10 @@ fn lowerFormKind(
     try warnings.append(a, .{
         .code = .head_set_emitted_via_oneof_refs,
         .severity = .info,
-        .message = if (local_count == 0) try std.fmt.allocPrint(
-            a,
+        .message = if (local_count == 0) try a.print(
             "value-kind `{s}` head-set emitted as `oneOf` of `$ref`s into `#/$defs/form.<plugin>.<head>`",
             .{vk.name},
-        ) else try std.fmt.allocPrint(
-            a,
+        ) else try a.print(
             "value-kind `{s}` head-set emitted as a closed `oneOf` — {d} of {d} head(s) resolve to slot-local forms and are emitted inline, the rest as `$ref`s into `#/$defs/form.<plugin>.<head>`",
             .{ vk.name, local_count, hs.heads.len },
         ),
@@ -1429,16 +1404,13 @@ fn emitMemberSet(
         try warnings.append(a, .{
             .code = .rich_members_emitted_with_annotations,
             .severity = .info,
-            .message = if (any_numeric and any_annotated) try std.fmt.allocPrint(
-                a,
+            .message = if (any_numeric and any_annotated) try a.print(
                 "value-kind `{s}` member-set carries rich metadata and digit-leading spellings — emitted as per-member `oneOf` with title/description/deprecated annotations and `$num` wire shapes",
                 .{vk.name},
-            ) else if (any_numeric) try std.fmt.allocPrint(
-                a,
+            ) else if (any_numeric) try a.print(
                 "value-kind `{s}` member-set carries digit-leading spellings — emitted as per-member `oneOf`, with each digit-leading member pinned to its `$num` wire shape rather than `$sym`",
                 .{vk.name},
-            ) else try std.fmt.allocPrint(
-                a,
+            ) else try a.print(
                 "value-kind `{s}` member-set carries rich metadata — emitted as per-member `oneOf` with title/description/deprecated annotations",
                 .{vk.name},
             ),
@@ -1508,8 +1480,7 @@ fn lowerDefault(
             try warnings.append(a, .{
                 .code = .expression_default_annotation_only,
                 .severity = .info,
-                .message = try std.fmt.allocPrint(
-                    a,
+                .message = try a.print(
                     "default for `:{s}` on form `{s}` is an expression (`{s}`); schema annotates head + arg-count only",
                     .{ key.name, form.name, e.head },
                 ),

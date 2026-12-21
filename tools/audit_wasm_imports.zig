@@ -171,7 +171,7 @@ pub fn main(init: std.process.Init) !u8 {
     var i: usize = 0;
     while (i < nodes.items.len) : (i += 1) {
         const node = nodes.items[i];
-        const full = try std.fmt.allocPrint(arena, SRC_PREFIX ++ "{s}", .{node.path});
+        const full = try arena.print(SRC_PREFIX ++ "{s}", .{node.path});
         const bytes = Io.Dir.cwd().readFileAlloc(io, full, arena, .unlimited) catch |err| {
             try out.print("audit-wasm-imports: cannot read {s}: {s}\n", .{ full, @errorName(err) });
             return 2;

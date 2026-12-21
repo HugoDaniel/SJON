@@ -2,20 +2,22 @@
 
 ## Goal
 
-Use `let`, `if`, and `cond` to keep an expression readable, and know
-where a name like `t` comes from when the document never declares it.
+Use `let`, `if`, and `cond` to keep an expression readable, use binder
+vectors to name each element a vector form walks, and know where a name
+like `t` comes from when the document never declares it.
 
 ## Two Kinds of Name
 
 [Safe expressions](07-safe-expressions.md) gave you a closed vocabulary of
 functions and said nothing about where a *value* could come from other
 than a literal. Here is the missing half. An expression can see names,
-and those names arrive from exactly two places.
+and those names come in two kinds: names the host supplies, and names the
+document introduces inside an expression.
 
-Some come from the **host**, which supplies an environment when it asks
-for a value to be evaluated. A normalized animation time called `t` is
-the canonical case, and it is why this validates and evaluates even
-though nothing in the document defines `t`:
+The first kind comes from the **host**, which supplies an environment
+when it asks for a value to be evaluated. A normalized animation time
+called `t` is the canonical case, and it is why this validates and
+evaluates even though nothing in the document defines `t`:
 
 ```sjon
 (group :name "fade"
@@ -24,8 +26,10 @@ though nothing in the document defines `t`:
     :alpha (lerp 1 0 (clamp t 0 1))))
 ```
 
-The rest you create yourself with `let`, and this is the one place a
-SJON document introduces a name at all.
+The second kind is expression-local. `let` binds a name to a value, and
+a binder vector names each element a vector form walks; [Binders](#binders)
+below covers those. Both are names inside one expression, gone once
+that expression returns its value.
 
 ## `let` Binds in Order
 
@@ -110,6 +114,51 @@ derived from an index. When the logic stops feeling like "a little safe
 math", the right move is to lift it into your host language and pass the
 result in as data. A document that has grown a program inside it has
 lost the property that made it worth reading.
+
+## Binders
+
+Start with a vector of numbers and square each one:
+
+```sjon
+(map [x] [1 2 3 4] (* x x)) ; -> [1 4 9 16]
+```
+
+That is `map`, one of five core forms that walk a vector and bind a
+name to each element as they go. The whole family:
+
+```sjon
+(map [x] xs body)           ; new vector of body results
+(filter [x] xs pred)        ; elements of xs where pred is truthy
+(any [x] xs pred)           ; true at the first truthy pred
+(all [x] xs pred)           ; true if every pred is truthy
+(fold [acc x] init xs body) ; thread the body result through acc
+```
+
+A worked `fold`:
+
+```sjon
+(fold [acc x] 0 [1 2 3 4] (+ acc x)) ; -> 10
+```
+
+The first child is the **binder vector**, a literal `[x]` for the four
+unary forms and `[acc x]` for `fold`. It is not an expression and it is
+not evaluated. Its symbols become the names the body or predicate sees,
+the way a `let` binding names a value, with new values for each element.
+
+`xs` is evaluated once. The body or predicate is evaluated once per
+element, with `x` bound to the current one. `fold` starts `acc` at
+`init`, and each body result becomes the next iteration's `acc`. `any`
+and `all` stop as soon as the answer is decided, and an
+empty `fold` never runs its body, so it returns `init`.
+
+The binder vector is strict: a non-symbol in it, the wrong number of
+names, a binder that is not a literal vector, a repeated name in a
+`fold` binder, or an `xs` that evaluates to something other than a
+vector all produce an error rather than a quiet result.
+
+Those iterations draw on the same per-call step budget as everything
+else. The forms are here for a little safe iteration; a document that
+has started processing data has outgrown them.
 
 ## Exercises
 

@@ -376,7 +376,7 @@ fn collectStrings(
                 try string_pool.add(a, nu.unit);
             },
             .string, .keyword, .symbol => {
-                const si: Ast.StringIndex = @enumFromInt(tree.dataOf(idx).single);
+                const si: Ast.StringIndex = @fromBackingInt(@intCast(tree.dataOf(idx).single));
                 try string_pool.add(a, tree.stringSlice(si));
             },
             .vector => {
@@ -483,7 +483,7 @@ fn emitOneNode(
     const ast_tag = tree.tagOf(idx);
     const has_namespace = ast_tag == .form and tree.formHeader(idx).namespace != null;
     const wire_tag = Tag.fromAst(ast_tag, has_namespace);
-    try out.append(gpa, @intFromEnum(wire_tag));
+    try out.append(gpa, @backingInt(wire_tag));
 
     if (opts.with_spans) try writeSpan(gpa, out, tree.spanOf(idx));
 
@@ -518,7 +518,7 @@ fn emitOneNode(
             try out.append(gpa, @truncate(t.millisecond >> 8));
         },
         .string, .keyword, .symbol => {
-            const si: Ast.StringIndex = @enumFromInt(tree.dataOf(idx).single);
+            const si: Ast.StringIndex = @fromBackingInt(@intCast(tree.dataOf(idx).single));
             try writeVarint(gpa, out, try string_pool.indexOf(tree.stringSlice(si)));
         },
         .vector => {
@@ -573,7 +573,7 @@ fn emitOneChild(
     if (depth > MAX_TREE_DEPTH) return error.DepthExceeded;
     if (tree.tagOf(idx) == .kvpair) {
         const kp = tree.kvpairHeader(idx);
-        try out.append(gpa, @intFromEnum(ChildTag.keyword));
+        try out.append(gpa, @backingInt(ChildTag.keyword));
         if (opts.with_kvpair_key_spans) try writeSpan(gpa, out, kp.key_span);
         if (opts.with_kvpair_comments) {
             try emitCommentsByRange(gpa, out, tree, tree.leading_comments_index[idx.raw()], opts, comment_pool);
@@ -581,7 +581,7 @@ fn emitOneChild(
         try writeVarint(gpa, out, try string_pool.indexOf(kp.key));
         try tasks.append(gpa, .{ .node = .{ .idx = kp.value, .depth = depth } });
     } else {
-        try out.append(gpa, @intFromEnum(ChildTag.positional));
+        try out.append(gpa, @backingInt(ChildTag.positional));
         try tasks.append(gpa, .{ .node = .{ .idx = idx, .depth = depth } });
     }
 }

@@ -371,8 +371,7 @@ test "Cli: validate --against surfaces manifest diagnostics" {
         .sub_path = "bad-manifest.sjon",
         .data = "(plugin :version \"1.0.0\")\n",
     });
-    const manifest_arg = try std.fmt.allocPrintSentinel(
-        a,
+    const manifest_arg = try a.printSentinel(
         "--against=.zig-cache/tmp/{s}/bad-manifest.sjon",
         .{&tmp.sub_path},
         0,
@@ -475,7 +474,7 @@ test "Cli: validate --against ignores ambient project discovery" {
 test "Cli: validate --against preserves stdin and output formats" {
     const a = testing.allocator;
     // Document `-` keeps sole ownership of stdin; the manifest is a path.
-    const tail = try std.fmt.allocPrint(a, "validate --against {s} --format=json -", .{fixture_against_manifest});
+    const tail = try a.print("validate --against {s} --format=json -", .{fixture_against_manifest});
     defer a.free(tail);
     const out = try runCliWithStdin(a, tail, "(task :done)\n");
     defer a.free(out.stdout);
@@ -889,7 +888,7 @@ test "Cli: plugin hash --format=json survives a quote in the path" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "we\"ird.wasm", .data = "\x00asm\x01\x00\x00\x00" });
-    const path = try std.fmt.allocPrintSentinel(a, ".zig-cache/tmp/{s}/we\"ird.wasm", .{&tmp.sub_path}, 0);
+    const path = try a.printSentinel(".zig-cache/tmp/{s}/we\"ird.wasm", .{&tmp.sub_path}, 0);
     defer a.free(path);
 
     var out = try invoke(&.{ "sjon", "plugin", "hash", "--format=json", path });
@@ -918,7 +917,7 @@ test "Cli: plugin check --format=json carries the diagnostics behind its exit co
         \\
         ,
     });
-    const path = try std.fmt.allocPrintSentinel(a, ".zig-cache/tmp/{s}/plugin.sjon", .{&tmp.sub_path}, 0);
+    const path = try a.printSentinel(".zig-cache/tmp/{s}/plugin.sjon", .{&tmp.sub_path}, 0);
     defer a.free(path);
 
     var out = try invoke(&.{ "sjon", "plugin", "check", "--format=json", path });
@@ -1063,8 +1062,7 @@ test "Cli: export-schema names the path it could not write, exit 3" {
     // A regular file where the output *directory* must go: createDirPath
     // cannot succeed, and the failure is the OS's, not a fabricated one.
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "blocker", .data = "" });
-    const out_arg = try std.fmt.allocPrintSentinel(
-        a,
+    const out_arg = try a.printSentinel(
         "--output=.zig-cache/tmp/{s}/blocker/nested",
         .{&tmp.sub_path},
         0,
@@ -1150,7 +1148,7 @@ test "Cli: every top_level_verb is recognised by the dispatcher" {
         // the suite rather than fail it. Its dispatch is covered by the
         // `runCliWithStdin` repl tests, which feed it a real transcript.
         if (std.mem.eql(u8, verb, "repl")) continue;
-        const v = try a.dupeZ(u8, verb);
+        const v = try a.dupeSentinel(u8, verb, 0);
         defer a.free(v);
         var out = try invoke(&.{ "sjon", v });
         defer out.deinit();
@@ -1299,10 +1297,10 @@ test "Cli: plugin init writes a manifest that `plugin check` accepts" {
     const a = testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{&tmp.sub_path});
+    const root = try a.print(".zig-cache/tmp/{s}", .{&tmp.sub_path});
     defer a.free(root);
 
-    const out_arg = try std.fmt.allocPrintSentinel(a, "--output={s}/plugin.sjon", .{root}, 0);
+    const out_arg = try a.printSentinel("--output={s}/plugin.sjon", .{root}, 0);
     defer a.free(out_arg);
 
     var made = try invoke(&.{ "sjon", "plugin", "init", "demo", out_arg });
@@ -1311,7 +1309,7 @@ test "Cli: plugin init writes a manifest that `plugin check` accepts" {
     try testing.expect(std.mem.indexOf(u8, made.stdout.written(), "created") != null);
 
     // The scaffold must be a valid manifest — `plugin check` gates on it.
-    const check_path = try std.fmt.allocPrintSentinel(a, "{s}/plugin.sjon", .{root}, 0);
+    const check_path = try a.printSentinel("{s}/plugin.sjon", .{root}, 0);
     defer a.free(check_path);
     var chk = try invoke(&.{ "sjon", "plugin", "check", check_path });
     defer chk.deinit();
@@ -1324,9 +1322,9 @@ test "Cli: plugin init refuses to overwrite without --force, then obeys it" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "plugin.sjon", .data = "; pre-existing\n" });
-    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{&tmp.sub_path});
+    const root = try a.print(".zig-cache/tmp/{s}", .{&tmp.sub_path});
     defer a.free(root);
-    const out_arg = try std.fmt.allocPrintSentinel(a, "--output={s}/plugin.sjon", .{root}, 0);
+    const out_arg = try a.printSentinel("--output={s}/plugin.sjon", .{root}, 0);
     defer a.free(out_arg);
 
     var refused = try invoke(&.{ "sjon", "plugin", "init", "demo", out_arg });
@@ -1378,8 +1376,8 @@ fn syncFixture(a: std.mem.Allocator, tmp: *std.testing.TmpDir) !struct { root: [
         .sub_path = "sjon-project.sjon",
         .data = "(project :plugins [\"demo.sjon\"])",
     });
-    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{&tmp.sub_path});
-    const arg = try std.fmt.allocPrintSentinel(a, "--project-root={s}", .{root}, 0);
+    const root = try a.print(".zig-cache/tmp/{s}", .{&tmp.sub_path});
+    const arg = try a.printSentinel("--project-root={s}", .{root}, 0);
     return .{ .root = root, .arg = arg };
 }
 
@@ -1558,7 +1556,7 @@ test "Cli: project sync creates, is idempotent, and --check tracks drift" {
     }
 
     // The written lockfile is well-formed and records the plugin.
-    const lock_path = try std.fmt.allocPrint(a, "{s}/sjon-project.lock", .{fx.root});
+    const lock_path = try a.print("{s}/sjon-project.lock", .{fx.root});
     defer a.free(lock_path);
     const lock_bytes = try std.Io.Dir.cwd().readFileAlloc(testing.io, lock_path, a, .unlimited);
     defer a.free(lock_bytes);
@@ -1742,7 +1740,7 @@ fn fmtFixture(
     data: []const u8,
 ) ![:0]u8 {
     try tmp.dir.writeFile(testing.io, .{ .sub_path = name, .data = data });
-    return std.fmt.allocPrintSentinel(a, ".zig-cache/tmp/{s}/{s}", .{ &tmp.sub_path, name }, 0);
+    return a.printSentinel(".zig-cache/tmp/{s}/{s}", .{ &tmp.sub_path, name }, 0);
 }
 
 fn readBack(a: std.mem.Allocator, path: []const u8) ![]u8 {
@@ -1919,8 +1917,7 @@ fn runCliWithStdin(
     defer tmp.cleanup();
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "stdin", .data = stdin_bytes });
 
-    const cmd = try std.fmt.allocPrint(
-        a,
+    const cmd = try a.print(
         "{s} {s} < .zig-cache/tmp/{s}/stdin",
         .{ cli_bin, argv_tail, &tmp.sub_path },
     );
@@ -2002,8 +1999,7 @@ fn runCliAppending(
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "stdin", .data = stdin_bytes });
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "log", .data = prior });
 
-    const cmd = try std.fmt.allocPrint(
-        a,
+    const cmd = try a.print(
         "{s} {s} < .zig-cache/tmp/{s}/stdin {s} .zig-cache/tmp/{s}/log",
         .{ cli_bin, argv_tail, &tmp.sub_path, redirect, &tmp.sub_path },
     );
@@ -2013,7 +2009,7 @@ fn runCliAppending(
     a.free(out.stdout);
     a.free(out.stderr);
 
-    const log_path = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/log", .{&tmp.sub_path});
+    const log_path = try a.print(".zig-cache/tmp/{s}/log", .{&tmp.sub_path});
     defer a.free(log_path);
     return readBack(a, log_path);
 }
@@ -2394,9 +2390,9 @@ test "Cli: export-schema markdown --layout=per-plugin emits one file per plugin 
     const a = testing.allocator;
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
-    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{&tmp.sub_path});
+    const root = try a.print(".zig-cache/tmp/{s}", .{&tmp.sub_path});
     defer a.free(root);
-    const out_arg = try std.fmt.allocPrintSentinel(a, "--output={s}/ref", .{root}, 0);
+    const out_arg = try a.printSentinel("--output={s}/ref", .{root}, 0);
     defer a.free(out_arg);
 
     var out = try invoke(&.{
@@ -2408,7 +2404,7 @@ test "Cli: export-schema markdown --layout=per-plugin emits one file per plugin 
     defer out.deinit();
     try testing.expectEqual(@as(u8, 0), out.code);
 
-    const page_path = try std.fmt.allocPrint(a, "{s}/ref/enum-rich.md", .{root});
+    const page_path = try a.print("{s}/ref/enum-rich.md", .{root});
     defer a.free(page_path);
     const page = try std.Io.Dir.cwd().readFileAlloc(testing.io, page_path, a, .unlimited);
     defer a.free(page);
@@ -2550,7 +2546,7 @@ fn notAManifestFixture(a: std.mem.Allocator, tmp: *std.testing.TmpDir) ![:0]u8 {
         .sub_path = "shapes.sjon",
         .data = "(not-a-plugin :name shapes)\n",
     });
-    return std.fmt.allocPrintSentinel(a, "--project-root=.zig-cache/tmp/{s}", .{&tmp.sub_path}, 0);
+    return a.printSentinel("--project-root=.zig-cache/tmp/{s}", .{&tmp.sub_path}, 0);
 }
 
 test "Cli: lock and sync refuse a project whose manifest failed to load" {
@@ -2590,7 +2586,7 @@ test "Cli: lock and sync refuse a project whose manifest failed to load" {
     }
 
     // Nothing was written: the refusal must precede the lockfile write.
-    const lock_path = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/sjon-project.lock", .{&tmp.sub_path});
+    const lock_path = try a.print(".zig-cache/tmp/{s}/sjon-project.lock", .{&tmp.sub_path});
     defer a.free(lock_path);
     try testing.expectError(
         error.FileNotFound,
@@ -2665,11 +2661,10 @@ test "Cli: check --watch says so when the scan came back partial" {
 
     var locked = try tmp.dir.openDir(testing.io, "locked", .{ .iterate = true });
     defer locked.close(testing.io);
-    locked.setPermissions(testing.io, @enumFromInt(0)) catch return error.SkipZigTest;
+    locked.setPermissions(testing.io, @fromBackingInt(@intCast(0))) catch return error.SkipZigTest;
     defer locked.setPermissions(testing.io, .default_dir) catch {};
 
-    const root_arg = try std.fmt.allocPrintSentinel(
-        a,
+    const root_arg = try a.printSentinel(
         "--project-root=.zig-cache/tmp/{s}",
         .{&tmp.sub_path},
         0,
@@ -2720,8 +2715,7 @@ test "Cli: check --watch re-runs when a file changes between ticks" {
     // 12 ticks × 100ms ≈ a 1.2s ceiling; the breaking edit lands at
     // ~0.3s, well inside it. Assertions are on run counts (two check
     // runs, second one failing), never on wall-clock.
-    const cmd = try std.fmt.allocPrint(
-        a,
+    const cmd = try a.print(
         "SJON_WATCH_TICKS=12 {s} check --watch --interval-ms=100 --project-root={s} & pid=$!; sleep 0.3; printf '(use-plugin \"shapes\")\\n(circle :r \"bad\")\\n' > {s}/doc.sjon; wait $pid",
         .{ cli_bin, root, root },
     );
@@ -2766,9 +2760,9 @@ const SchemaTestDir = struct {
         errdefer tmp.cleanup();
         try tmp.dir.writeFile(testing.io, .{ .sub_path = "plugin.sjon", .data = test_manifest_src });
         try tmp.dir.createDirPath(testing.io, "cases");
-        const manifest_arg = try std.fmt.allocPrintSentinel(a, ".zig-cache/tmp/{s}/plugin.sjon", .{&tmp.sub_path}, 0);
+        const manifest_arg = try a.printSentinel(".zig-cache/tmp/{s}/plugin.sjon", .{&tmp.sub_path}, 0);
         errdefer a.free(manifest_arg);
-        const dir_arg = try std.fmt.allocPrintSentinel(a, "--dir=.zig-cache/tmp/{s}/cases", .{&tmp.sub_path}, 0);
+        const dir_arg = try a.printSentinel("--dir=.zig-cache/tmp/{s}/cases", .{&tmp.sub_path}, 0);
         return .{ .tmp = tmp, .manifest_arg = manifest_arg, .dir_arg = dir_arg };
     }
 
@@ -2853,7 +2847,7 @@ test "Cli: plugin test refuses a manifest that does not load cleanly" {
     var tmp = std.testing.tmpDir(.{});
     defer tmp.cleanup();
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "broken.sjon", .data = "(nope)\n" });
-    const arg = try std.fmt.allocPrintSentinel(a, ".zig-cache/tmp/{s}/broken.sjon", .{&tmp.sub_path}, 0);
+    const arg = try a.printSentinel(".zig-cache/tmp/{s}/broken.sjon", .{&tmp.sub_path}, 0);
     defer a.free(arg);
     var out = try invoke(&.{ "sjon", "plugin", "test", arg });
     defer out.deinit();
@@ -2957,7 +2951,7 @@ test "Cli: plugin test discovers tests/ beside the manifest" {
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "tests/clean.sjon", .data = "(post :status draft)\n" });
     try tmp.dir.writeFile(testing.io, .{ .sub_path = "tests/clean.expected.sjon", .data = "(diagnostics)\n" });
 
-    const manifest_arg = try std.fmt.allocPrintSentinel(a, ".zig-cache/tmp/{s}/plugin.sjon", .{&tmp.sub_path}, 0);
+    const manifest_arg = try a.printSentinel(".zig-cache/tmp/{s}/plugin.sjon", .{&tmp.sub_path}, 0);
     defer a.free(manifest_arg);
     var out = try invoke(&.{ "sjon", "plugin", "test", manifest_arg });
     defer out.deinit();
@@ -2989,7 +2983,7 @@ test "Cli: plugin test summary line counts pass/fail and exits accordingly" {
 
 fn shareFixture(a: std.mem.Allocator, tmp: *std.testing.TmpDir, name: []const u8, data: []const u8) ![:0]u8 {
     try tmp.dir.writeFile(testing.io, .{ .sub_path = name, .data = data });
-    return std.fmt.allocPrintSentinel(a, ".zig-cache/tmp/{s}/{s}", .{ &tmp.sub_path, name }, 0);
+    return a.printSentinel(".zig-cache/tmp/{s}/{s}", .{ &tmp.sub_path, name }, 0);
 }
 
 test "Cli: share emits s= with unpadded url-safe base64, round-tripping unicode" {
@@ -3323,7 +3317,7 @@ test "Cli: edit --actions reads the batch from a file" {
     );
     defer a.free(batch);
 
-    const flag = try std.fmt.allocPrintSentinel(a, "--actions={s}", .{batch}, 0);
+    const flag = try a.printSentinel("--actions={s}", .{batch}, 0);
     defer a.free(flag);
 
     var out = try invoke(&.{ "sjon", "edit", path, flag });
@@ -3422,11 +3416,140 @@ test "Cli: edit's usage errors are argv mistakes, not input ones" {
     for (cases) |argv| {
         const args = try a.alloc([:0]const u8, argv.len);
         defer a.free(args);
-        for (argv, args) |src, *dst| dst.* = try a.dupeZ(u8, src);
+        for (argv, args) |src, *dst| dst.* = try a.dupeSentinel(u8, src, 0);
         defer for (args) |arg| a.free(@constCast(arg[0 .. arg.len + 1]));
 
         var out = try invoke(args);
         defer out.deinit();
         try testing.expectEqual(@as(u8, 2), out.code);
     }
+}
+
+// ---------------------------------------------------------------------
+// `sjon inspect` — declared identities through the CLI (ask 34).
+// ---------------------------------------------------------------------
+
+/// One custom `:cross-ref` kind on the default `:name` key: `define`
+/// declares, `mesh` references. The plugin is root 0, so the first
+/// `(define …)` is root 1.
+const inspect_gfx_plugin =
+    \\(plugin :name gfx :version "1.0.0"
+    \\  (value-kind :name define-ref :underlying symbol
+    \\    :cross-ref (cross-ref :target define :name-key name))
+    \\  (form :name define
+    \\    (key :name name :type symbol)
+    \\    (key :name value :type number))
+    \\  (form :name mesh
+    \\    (key :name bones :type define-ref)))
+    \\
+;
+
+const inspect_gfx_doc = inspect_gfx_plugin ++
+    \\(define :name MAX_BONES :value 128)
+    \\(mesh :bones MAX_BONES)
+    \\
+;
+
+/// The wasm envelope's compact row shape, byte for byte.
+const inspect_max_bones_row =
+    "{\"registry\":\"gfx/define\",\"scope\":[],\"symbol\":\"MAX_BONES\",\"status\":\"resolved\",\"address\":{\"root\":1,\"path\":[]}}";
+
+test "Cli: inspect prints the resolved identity row with scope and address, exit 0" {
+    const a = testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try fmtFixture(a, &tmp, "doc.sjon", inspect_gfx_doc);
+    defer a.free(path);
+
+    var out = try invoke(&.{ "sjon", "inspect", "--format=json", path });
+    defer out.deinit();
+    try testing.expectEqual(@as(u8, 0), out.code);
+    const text = out.stdout.written();
+    try testing.expect(std.mem.indexOf(u8, text, "\"identities\"") != null);
+    try testing.expect(std.mem.indexOf(u8, text, inspect_max_bones_row) != null);
+}
+
+test "Cli: inspect human rows print one line per identity" {
+    const a = testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try fmtFixture(a, &tmp, "doc.sjon", inspect_gfx_doc);
+    defer a.free(path);
+
+    var out = try invoke(&.{ "sjon", "inspect", path });
+    defer out.deinit();
+    try testing.expectEqual(@as(u8, 0), out.code);
+    try testing.expectEqualStrings("resolved gfx/define MAX_BONES @1\n", out.stdout.written());
+}
+
+test "Cli: inspect carries diagnostics and rows in one call, exit 1" {
+    var out = try invoke(&.{
+        "sjon",
+        "inspect",
+        "--format=json",
+        "conformance/cases/scalar-or-ref-checked-ref/document.sjon",
+    });
+    defer out.deinit();
+    try testing.expectEqual(@as(u8, 1), out.code);
+    const text = out.stdout.written();
+    try testing.expect(std.mem.indexOf(u8, text, "not_cross_ref") != null);
+    try testing.expect(std.mem.indexOf(u8, text, inspect_max_bones_row) != null);
+}
+
+test "Cli: inspect prints a contended name as ambiguous with a null address, exit 1" {
+    const a = testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const doc = inspect_gfx_plugin ++
+        \\(define :name MAX_BONES :value 128)
+        \\(define :name MAX_BONES :value 256)
+        \\
+    ;
+    const path = try fmtFixture(a, &tmp, "doc.sjon", doc);
+    defer a.free(path);
+
+    var out = try invoke(&.{ "sjon", "inspect", "--format=json", path });
+    defer out.deinit();
+    // The duplicate's `duplicate_cross_ref_target` is err-severity, so
+    // validate's exit rule applies: ambiguous rows are payload, but the
+    // diagnostic still decides the exit code.
+    try testing.expectEqual(@as(u8, 1), out.code);
+    const text = out.stdout.written();
+    try testing.expect(std.mem.indexOf(u8, text, "\"status\":\"ambiguous\"") != null);
+    try testing.expect(std.mem.indexOf(u8, text, "\"address\":null") != null);
+}
+
+test "Cli: inspect prints an empty identities array when nothing declares" {
+    const a = testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const doc =
+        \\(plugin :name gfx :version "1.0.0"
+        \\  (form :name scene
+        \\    (key :name width :type number)))
+        \\(scene :width 800)
+        \\
+    ;
+    const path = try fmtFixture(a, &tmp, "doc.sjon", doc);
+    defer a.free(path);
+
+    var out = try invoke(&.{ "sjon", "inspect", "--format=json", path });
+    defer out.deinit();
+    try testing.expectEqual(@as(u8, 0), out.code);
+    try testing.expect(std.mem.indexOf(u8, out.stdout.written(), "\"identities\": []") != null);
+}
+
+test "Cli: --identities is the explicit spelling of the default section" {
+    const a = testing.allocator;
+    var tmp = std.testing.tmpDir(.{});
+    defer tmp.cleanup();
+    const path = try fmtFixture(a, &tmp, "doc.sjon", inspect_gfx_doc);
+    defer a.free(path);
+
+    var plain = try invoke(&.{ "sjon", "inspect", path, "--format=json" });
+    defer plain.deinit();
+    var explicit = try invoke(&.{ "sjon", "inspect", path, "--identities", "--format=json" });
+    defer explicit.deinit();
+    try testing.expectEqual(plain.code, explicit.code);
+    try testing.expectEqualStrings(plain.stdout.written(), explicit.stdout.written());
 }

@@ -162,7 +162,7 @@ From
 (dot (vec3 1 2 3) (vec3 4 5 6)) ; 32
 ```
 
-The core vocabulary, which is the whole list:
+The core vocabulary, with the binders covered in their own lesson:
 
 - Arithmetic: `+`, `-`, `*`, `/`, `mod`.
 - Comparison: `<`, `<=`, `>`, `>=`, `=`, `!=`.
@@ -178,6 +178,8 @@ The core vocabulary, which is the whole list:
 - Seeded random: `hash`, `rand01`, `rand-range`, `rand-int`,
   `rand-bool`, `rand-choice`.
 - Control: `let`, `if`, `cond`.
+- Binders: `map`, `filter`, `any`, `all`, `fold`; worked through in
+  [Bindings and Control Flow](08-bindings-and-control-flow.md).
 
 Truthiness is short enough to memorise: `false` and `nil` are falsy, and
 everything else is truthy. That includes `0`, `""`, and `[]`, which is

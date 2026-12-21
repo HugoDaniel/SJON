@@ -188,8 +188,7 @@ fn failure(
     ref: Resolver.Reference,
     detail: []const u8,
 ) Allocator.Error!Resolver.Resolution {
-    const message = try std.fmt.allocPrint(
-        arena,
+    const message = try arena.print(
         "{s} for `(use-plugin \"{s}\" …)`",
         .{ detail, ref.name },
     );

@@ -1233,7 +1233,7 @@ pub const ValueKind = struct {
                 key: u64,
                 unit: []const u8,
             ) std.mem.Allocator.Error![]const u8 {
-                return std.fmt.allocPrint(a, "{d}{s}", .{ key, unit });
+                return a.print("{d}{s}", .{ key, unit });
             }
         };
     };

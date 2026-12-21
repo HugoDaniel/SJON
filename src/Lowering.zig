@@ -657,7 +657,7 @@ pub const LoweringOutput = struct {
         // memory error would misreport whose problem it is, and the
         // cause-free diagnostic — the exact one this API replaces — is the
         // honest fallback.
-        const message = std.fmt.allocPrint(arena, fmt, args) catch
+        const message = arena.print(fmt, args) catch
             return LoweringError.HookFailed;
         self.cause = .{ .message = message, .span = span };
         std.debug.assert(self.cause.?.message.len > 0); // post: a cause says something
@@ -716,9 +716,38 @@ pub const EmittedForm = struct {
     source_span: ?Ast.Span = null,
 };
 
+/// One contributor to a generated field's value. Authored and synthetic
+/// are mutually exclusive per contributor — which is why this is a
+/// union and not a struct with a flag. Contributors sit in hook-declared
+/// order; the first authored origin wins the span override, all of them
+/// surface in the provenance table.
+pub const FieldOrigin = union(enum) {
+    authored: Authored,
+    synthetic,
+
+    /// The authored bytes this contributor read, in THIS layer's input
+    /// tree (the one-layer rule: the span indexes the tree the pass ran
+    /// over, never an earlier layer's), plus optionally which input key
+    /// or positional they came from.
+    pub const Authored = struct {
+        span: Ast.Span,
+        key: ?[]const u8 = null,
+    };
+};
+
 pub const EmittedKvpair = struct {
     key: []const u8,
     value: EmittedValue,
+    /// Why this field has the value it has. Empty (the default) is **no
+    /// claim**, not "unknown": it carries no information a consumer could
+    /// mistake for an assertion, and every existing hook compiles and
+    /// behaves byte-for-byte as before. A non-empty slice is hook-declared
+    /// order; the first `.authored` contributor overrides the kvpair's
+    /// stamped span (`EmittedForm.source_span`'s mechanism at field
+    /// grain), while `.synthetic` alone keeps the form span. The slice and
+    /// any `Authored.key` strings must be arena-owned, like every other
+    /// emitted field.
+    origin: []const FieldOrigin = &.{},
 };
 
 /// Value shapes a hook may emit. The literal arms mirror the kvpair-value
@@ -751,11 +780,13 @@ pub const EmittedValue = union(enum) {
     form: EmittedForm,
 };
 
-/// Per-form provenance side-table populated by `buildLoweredTree`.
-/// Form-level granularity is sufficient for v1: every
-/// node inside a lowered form inherits the source span anyway, so
-/// downstream consumers can answer "what authored this?" with one
-/// lookup per lowered form.
+/// Per-form provenance side-table populated by `buildLoweredTree`. Each
+/// entry names one emitted top-level form's source form and hook, and
+/// carries `Entry.fields` for the emitted kvpairs that declared
+/// field-level origins. A hook that declares no origins leaves `fields`
+/// empty — no claim, not "unknown". Nested emitted forms stay form-level:
+/// they ride the entry of the top-level form that contains them, the same
+/// one-entry-per-emitted-root boundary this table has always had.
 ///
 /// **One table is one layer, and one layer is one hop.** A table
 /// describes exactly the pass that produced it: `lowered_form_idx`
@@ -783,6 +814,25 @@ pub const LoweringProvenance = struct {
         /// Id of the hook that ran, e.g. `"test/identity-v1"`. Arena-owned
         /// alongside the table.
         hook_id: []const u8,
+        /// Field-level origins for this emitted form's kvpairs: one entry
+        /// per kvpair whose `origin` is non-empty, in kvpair order. Empty
+        /// when the hook declared no origins — nothing is invented for
+        /// origin-less fields. Nested emitted forms stay form-level (the
+        /// containing root's entry answers them), the same boundary as
+        /// one entry per top-level emitted form. Arena-owned alongside
+        /// the table.
+        fields: []const FieldEntry = &.{},
+    };
+
+    /// One emitted kvpair that carries origins, on the `Entry` the
+    /// `lookup(lowered_form_idx)` call already returns — one lookup per
+    /// (form, key), no second table to keep in step.
+    pub const FieldEntry = struct {
+        /// The emitted kvpair's key, arena-owned alongside the table.
+        key: []const u8,
+        /// Deep-copied origins (the `Authored.key` strings arena-owned;
+        /// spans are inline and free).
+        origins: []const FieldOrigin,
     };
 
     /// Lookup by lowered form index. Linear scan — the provenance
@@ -1620,10 +1670,16 @@ fn emitDiag(
 //
 // `buildLoweredTree` converts the Invocation list from `runLoweringPass`
 // into a real `Ast.Tree` whose roots are the emitted forms. Every
-// synthesized node carries the source form's span, so diagnostics on
-// the lowered tree point back at author bytes — a property serialize+
-// reparse can't preserve. The form-level `LoweringProvenance` side-
-// table records (lowered_form, source_form, hook_id) per emitted root.
+// synthesized node carries the source form's span by default, so
+// diagnostics on the lowered tree point back at author bytes — a
+// property serialize+reparse can't preserve. A kvpair whose `origin`
+// names an authored contributor narrows further: its key, the kvpair,
+// and its materialized value take the first authored origin's span
+// (`EmittedForm.source_span`'s mechanism at field grain). The
+// `LoweringProvenance` side-table records the form-level triple
+// (lowered_form, source_form, hook_id) per emitted root, and
+// `Entry.fields` adds the per-field provenance entries for kvpairs
+// that carry origins.
 // ---------------------------------------------------------------------------
 
 /// Owned bundle produced by `buildLoweredTree`. The provenance entries
@@ -1669,10 +1725,34 @@ pub fn buildLoweredTree(
         for (inv.forms) |*ef| {
             const idx = try emitFormIntoTree(&b, ef, source_tree, src_span);
             try roots.append(arena.allocator(), idx);
+            var fields: std.ArrayList(LoweringProvenance.FieldEntry) = .empty;
+            for (ef.kvpairs) |kv| {
+                if (kv.origin.len == 0) continue;
+                const key_dup = try arena.allocator().dupe(u8, kv.key);
+                const origins_dup = try arena.allocator().alloc(FieldOrigin, kv.origin.len);
+                for (kv.origin, 0..) |o, oi| {
+                    origins_dup[oi] = switch (o) {
+                        .authored => |a| .{ .authored = .{
+                            .span = a.span,
+                            .key = if (a.key) |k| try arena.allocator().dupe(u8, k) else null,
+                        } },
+                        .synthetic => .synthetic,
+                    };
+                }
+                try fields.append(arena.allocator(), .{
+                    .key = key_dup,
+                    .origins = origins_dup,
+                });
+            }
+            const fields_slice: []const LoweringProvenance.FieldEntry = if (fields.items.len == 0)
+                &.{}
+            else
+                try fields.toOwnedSlice(arena.allocator());
             try prov_entries.append(arena.allocator(), .{
                 .lowered_form_idx = idx,
                 .source_form_idx = inv.source_form_idx,
                 .hook_id = hook_id_dup,
+                .fields = fields_slice,
             });
         }
     }
@@ -1731,8 +1811,12 @@ fn emitFormIntoTree(
     var children: std.ArrayList(Ast.NodeIndex) = .empty;
 
     for (ef.kvpairs) |kv| {
-        const value_idx = try emitValueIntoTree(b, kv.value, source_tree, span, ef);
-        const kv_idx = try b.appendKvpair(kv.key, value_idx, span, span);
+        // A field's first authored origin names the bytes that produced it;
+        // with none (synthetic-only or no claim) the form span stays, the
+        // same rule `source_span` applies at form grain.
+        const field_span = firstAuthoredSpan(kv.origin) orelse span;
+        const value_idx = try emitValueIntoTree(b, kv.value, source_tree, field_span, ef);
+        const kv_idx = try b.appendKvpair(kv.key, value_idx, field_span, field_span);
         try children.append(b.a, kv_idx);
     }
 
@@ -1746,6 +1830,17 @@ fn emitFormIntoTree(
     }
 
     return b.appendForm(head_name, head_ns, span, children.items, span);
+}
+
+/// First authored contributor's span in hook-declared order; null when the
+/// list has no authored origin (empty or synthetic-only), so the caller
+/// keeps the enclosing form's span.
+fn firstAuthoredSpan(origin: []const FieldOrigin) ?Ast.Span {
+    for (origin) |o| switch (o) {
+        .authored => |a| return a.span,
+        .synthetic => {},
+    };
+    return null;
 }
 
 /// Materialize one emitted value. See `emitFormIntoTree` for the recursion
@@ -1923,7 +2018,7 @@ fn identityRenameHook(
     input: *const LoweringInput,
     out: *LoweringOutput,
 ) LoweringError!void {
-    const new_head = try std.fmt.allocPrint(arena, "{s}-normal", .{input.head});
+    const new_head = try arena.print("{s}-normal", .{input.head});
 
     // Copy author kvpairs by reading them through the EffectiveView.
     var kvpairs: std.ArrayList(EmittedKvpair) = .empty;
@@ -3149,6 +3244,363 @@ test "buildLoweredTree: emits a tree with kvpairs and inherited spans" {
     try testing.expectEqual(source_span.end, hdr.head_span.end);
 }
 
+/// Value node of `key` on `form` in `tree`, for the field-origin tests that
+/// pick authored spans out of a parsed source document.
+fn testSourceFieldValue(tree: *const Ast.Tree, form: Ast.NodeIndex, key: []const u8) !Ast.NodeIndex {
+    for (tree.formHeader(form).children) |ch| {
+        if (tree.tagOf(ch) != .kvpair) continue;
+        const kvh = tree.kvpairHeader(ch);
+        if (std.mem.eql(u8, kvh.key, key)) return kvh.value;
+    }
+    return error.TestMissingField;
+}
+
+test "buildLoweredTree: an authored field origin overrides the kvpair span" {
+    const gpa = testing.allocator;
+    var src = try Parser.parse(gpa, "(text :string \"A\" :font medium)");
+    defer src.deinit();
+
+    const form = src.root[0];
+    const string_span = src.spanOf(try testSourceFieldValue(&src, form, "string"));
+    const form_span = src.spanOf(form);
+    try testing.expect(string_span.start > form_span.start);
+    try testing.expect(string_span.end < form_span.end);
+
+    const emitted = [_]EmittedForm{.{
+        .head = "glyph",
+        .kvpairs = &.{.{
+            .key = "geometry",
+            .value = .{ .string = "M0 0" },
+            .origin = &.{.{ .authored = .{ .span = string_span, .key = "string" } }},
+        }},
+        .source_form_idx = form,
+    }};
+    const invocations = [_]Invocation{.{
+        .source_form_idx = form,
+        .hook_id = "test/glyph-v1",
+        .forms = &emitted,
+        .source_tree = &src,
+    }};
+
+    var lowered = try buildLoweredTree(gpa, &invocations, &src);
+    defer lowered.deinit();
+
+    const root = lowered.tree.root[0];
+    const hdr = lowered.tree.formHeader(root);
+    // The form itself keeps the source form's span...
+    try testing.expectEqual(form_span.start, hdr.head_span.start);
+    try testing.expectEqual(form_span.end, hdr.head_span.end);
+
+    // ...while the field, its key stamp and its value carry the authored
+    // field's span instead.
+    const kv_idx = hdr.children[0];
+    const kvh = lowered.tree.kvpairHeader(kv_idx);
+    try testing.expectEqualStrings("geometry", kvh.key);
+    try testing.expectEqual(string_span.start, kvh.key_span.start);
+    try testing.expectEqual(string_span.end, kvh.key_span.end);
+    const kv_span = lowered.tree.spanOf(kv_idx);
+    try testing.expectEqual(string_span.start, kv_span.start);
+    try testing.expectEqual(string_span.end, kv_span.end);
+    const value_span = lowered.tree.spanOf(kvh.value);
+    try testing.expectEqual(string_span.start, value_span.start);
+    try testing.expectEqual(string_span.end, value_span.end);
+    try testing.expect(kv_span.start != form_span.start);
+}
+
+test "buildLoweredTree: multiple field origins keep order and stamp the first authored span" {
+    const gpa = testing.allocator;
+    var src = try Parser.parse(gpa, "(text :string \"A\" :font medium)");
+    defer src.deinit();
+
+    const form = src.root[0];
+    const string_span = src.spanOf(try testSourceFieldValue(&src, form, "string"));
+    const font_span = src.spanOf(try testSourceFieldValue(&src, form, "font"));
+
+    const origins = [_]FieldOrigin{
+        .{ .authored = .{ .span = string_span, .key = "string" } },
+        .{ .authored = .{ .span = font_span, .key = "font" } },
+    };
+    // Contributor order is the hook's declared order, preserved verbatim.
+    try testing.expectEqualStrings("string", origins[0].authored.key.?);
+    try testing.expectEqualStrings("font", origins[1].authored.key.?);
+
+    const emitted = [_]EmittedForm{.{
+        .head = "glyph",
+        .kvpairs = &.{.{
+            .key = "geometry",
+            .value = .{ .string = "M0 0" },
+            .origin = &origins,
+        }},
+        .source_form_idx = form,
+    }};
+    const invocations = [_]Invocation{.{
+        .source_form_idx = form,
+        .hook_id = "test/glyph-v1",
+        .forms = &emitted,
+        .source_tree = &src,
+    }};
+
+    var lowered = try buildLoweredTree(gpa, &invocations, &src);
+    defer lowered.deinit();
+
+    const hdr = lowered.tree.formHeader(lowered.tree.root[0]);
+    const kv_idx = hdr.children[0];
+    const kvh = lowered.tree.kvpairHeader(kv_idx);
+    const kv_span = lowered.tree.spanOf(kv_idx);
+    const value_span = lowered.tree.spanOf(kvh.value);
+
+    // The first authored contributor wins the span override.
+    try testing.expectEqual(string_span.start, kvh.key_span.start);
+    try testing.expectEqual(string_span.end, kvh.key_span.end);
+    try testing.expectEqual(string_span.start, kv_span.start);
+    try testing.expectEqual(string_span.end, kv_span.end);
+    try testing.expectEqual(string_span.start, value_span.start);
+    try testing.expectEqual(string_span.end, value_span.end);
+    try testing.expect(kv_span.start != font_span.start);
+}
+
+test "buildLoweredTree: a synthetic-only field origin keeps the form span" {
+    const gpa = testing.allocator;
+    var src = try Parser.parse(gpa, "(text :string \"A\")");
+    defer src.deinit();
+
+    const form = src.root[0];
+    const form_span = src.spanOf(form);
+
+    const emitted = [_]EmittedForm{.{
+        .head = "glyph",
+        .kvpairs = &.{.{
+            .key = "capacity",
+            .value = .{ .number = 4 },
+            .origin = &.{.synthetic},
+        }},
+        .source_form_idx = form,
+    }};
+    const invocations = [_]Invocation{.{
+        .source_form_idx = form,
+        .hook_id = "test/glyph-v1",
+        .forms = &emitted,
+        .source_tree = &src,
+    }};
+
+    var lowered = try buildLoweredTree(gpa, &invocations, &src);
+    defer lowered.deinit();
+
+    const hdr = lowered.tree.formHeader(lowered.tree.root[0]);
+    try testing.expectEqual(form_span.start, hdr.head_span.start);
+    try testing.expectEqual(form_span.end, hdr.head_span.end);
+
+    // Synthetic means no authored bytes to show, so the form span stays.
+    const kv_idx = hdr.children[0];
+    const kvh = lowered.tree.kvpairHeader(kv_idx);
+    const kv_span = lowered.tree.spanOf(kv_idx);
+    const value_span = lowered.tree.spanOf(kvh.value);
+    try testing.expectEqual(form_span.start, kvh.key_span.start);
+    try testing.expectEqual(form_span.end, kvh.key_span.end);
+    try testing.expectEqual(form_span.start, kv_span.start);
+    try testing.expectEqual(form_span.end, kv_span.end);
+    try testing.expectEqual(form_span.start, value_span.start);
+    try testing.expectEqual(form_span.end, value_span.end);
+}
+
+test "buildLoweredTree: provenance entry fields carry per-key origins" {
+    const gpa = testing.allocator;
+    var src = try Parser.parse(gpa, "(text :string \"A\" :font medium)");
+    defer src.deinit();
+
+    const form = src.root[0];
+    const string_node = try testSourceFieldValue(&src, form, "string");
+    const font_node = try testSourceFieldValue(&src, form, "font");
+    const string_span = src.spanOf(string_node);
+    const font_span = src.spanOf(font_node);
+
+    // Mutable buffers so the post-build mutation below proves the table
+    // deep-copies its keys rather than aliasing the hook's strings.
+    var geometry_key: [8]u8 = "geometry".*;
+    var string_key: [6]u8 = "string".*;
+    var font_key: [4]u8 = "font".*;
+    const origins = [_]FieldOrigin{
+        .{ .authored = .{ .span = string_span, .key = string_key[0..] } },
+        .{ .authored = .{ .span = font_span, .key = font_key[0..] } },
+    };
+    const synthetic = [_]FieldOrigin{.synthetic};
+    const emitted = [_]EmittedForm{.{
+        .head = "glyph",
+        .kvpairs = &.{
+            .{
+                .key = geometry_key[0..],
+                .value = .{ .string = "M0 0" },
+                .origin = &origins,
+            },
+            .{
+                .key = "capacity",
+                .value = .{ .number = 4 },
+                .origin = &synthetic,
+            },
+            // No origin: absent from `fields` entirely, not an empty entry.
+            .{ .key = "label", .value = .{ .symbol = "ink" } },
+        },
+        .source_form_idx = form,
+    }};
+    const invocations = [_]Invocation{.{
+        .source_form_idx = form,
+        .hook_id = "test/glyph-v1",
+        .forms = &emitted,
+        .source_tree = &src,
+    }};
+
+    var lowered = try buildLoweredTree(gpa, &invocations, &src);
+    defer lowered.deinit();
+
+    const entry = lowered.provenance.lookup(lowered.tree.root[0]) orelse
+        return error.TestUnexpectedNull;
+
+    // One FieldEntry per emitted kvpair carrying origins; `label` has none.
+    try testing.expectEqual(@as(usize, 2), entry.fields.len);
+    try testing.expectEqualStrings("geometry", entry.fields[0].key);
+    try testing.expectEqualStrings("capacity", entry.fields[1].key);
+    for (entry.fields) |field| {
+        try testing.expect(!std.mem.eql(u8, field.key, "label"));
+    }
+
+    // Contributor order is preserved and spans are intact.
+    try testing.expectEqual(@as(usize, 2), entry.fields[0].origins.len);
+    try testing.expect(std.meta.activeTag(entry.fields[0].origins[0]) == .authored);
+    try testing.expect(std.meta.activeTag(entry.fields[0].origins[1]) == .authored);
+    try testing.expectEqualStrings("string", entry.fields[0].origins[0].authored.key.?);
+    try testing.expectEqual(string_span.start, entry.fields[0].origins[0].authored.span.start);
+    try testing.expectEqual(string_span.end, entry.fields[0].origins[0].authored.span.end);
+    try testing.expectEqualStrings("font", entry.fields[0].origins[1].authored.key.?);
+    try testing.expectEqual(font_span.start, entry.fields[0].origins[1].authored.span.start);
+    try testing.expectEqual(font_span.end, entry.fields[0].origins[1].authored.span.end);
+
+    try testing.expectEqual(@as(usize, 1), entry.fields[1].origins.len);
+    try testing.expect(std.meta.activeTag(entry.fields[1].origins[0]) == .synthetic);
+
+    // The table owns its strings: mutating the hook-side buffers after the
+    // build leaves the entries unchanged.
+    geometry_key[0] = 'X';
+    string_key[0] = 'X';
+    font_key[0] = 'X';
+    try testing.expectEqualStrings("geometry", entry.fields[0].key);
+    try testing.expectEqualStrings("string", entry.fields[0].origins[0].authored.key.?);
+    try testing.expectEqualStrings("font", entry.fields[0].origins[1].authored.key.?);
+}
+
+test "buildLoweredTree: a hook that emits no origins yields empty provenance fields" {
+    const gpa = testing.allocator;
+    var plugin_arena = std.heap.ArenaAllocator.init(gpa);
+    defer plugin_arena.deinit();
+
+    const setup = try buildSchema(
+        &plugin_arena,
+        &.{},
+        &.{},
+        "test/identity-v1",
+        &.{"sugar-normal"},
+        true,
+        true,
+    );
+
+    var tree = try Parser.parse(gpa, "(sugar)");
+    defer tree.deinit();
+
+    const overlay = MaterializedDefaults.MaterializedDefaults{};
+    var registry: LoweringRegistry = .{};
+    defer registry.deinit(gpa);
+    try registry.register(gpa, .{ .id = "test/identity-v1", .lower = identityRenameHook });
+
+    var pass_arena = std.heap.ArenaAllocator.init(gpa);
+    defer pass_arena.deinit();
+
+    var pr = try runLoweringPass(gpa, pass_arena.allocator(), &tree, tree.root, setup.schema, &overlay, &registry, .{});
+    defer pr.deinit(gpa);
+
+    var lowered = try buildLoweredTree(gpa, pr.invocations, &tree);
+    defer lowered.deinit();
+
+    const entry = lowered.provenance.lookup(lowered.tree.root[0]) orelse
+        return error.TestUnexpectedNull;
+    try testing.expectEqual(@as(usize, 0), entry.fields.len);
+}
+
+test "buildLoweredTree: field origins answer against their own layer's input tree" {
+    // The one-layer rule, pinned across two manual `buildLoweredTree` hops:
+    // layer 0's field origin spans an authored node of its input tree (the
+    // source), layer 1's field origin spans a node of *its* input tree
+    // (layer 0's output tree).
+    const gpa = testing.allocator;
+    var src = try Parser.parse(gpa, "(text :string \"A\" :font medium)");
+    defer src.deinit();
+
+    const source_form = src.root[0];
+    const string_span = src.spanOf(try testSourceFieldValue(&src, source_form, "string"));
+
+    const emitted0 = [_]EmittedForm{.{
+        .head = "glyph",
+        .kvpairs = &.{.{
+            .key = "geometry",
+            .value = .{ .string = "M0 0" },
+            .origin = &.{.{ .authored = .{ .span = string_span, .key = "string" } }},
+        }},
+        .source_form_idx = source_form,
+    }};
+    const invocations0 = [_]Invocation{.{
+        .source_form_idx = source_form,
+        .hook_id = "test/glyph-v1",
+        .forms = &emitted0,
+        .source_tree = &src,
+    }};
+    var lowered0 = try buildLoweredTree(gpa, &invocations0, &src);
+    defer lowered0.deinit();
+
+    const root0 = lowered0.tree.root[0];
+    const entry0 = lowered0.provenance.lookup(root0) orelse
+        return error.TestUnexpectedNull;
+    try testing.expectEqual(@as(usize, 1), entry0.fields.len);
+    const auth0 = entry0.fields[0].origins[0].authored;
+    // Layer 0's input tree is the source tree; its authored span names the
+    // source `:string` value node there.
+    try testing.expectEqual(source_form, entry0.source_form_idx);
+    try testing.expectEqual(src.spanOf(try testSourceFieldValue(&src, source_form, "string")).start, auth0.span.start);
+    try testing.expectEqual(src.spanOf(try testSourceFieldValue(&src, source_form, "string")).end, auth0.span.end);
+
+    // Layer 1's input tree is layer 0's output tree.
+    const layer0_form_span = lowered0.tree.spanOf(root0);
+    try testing.expect(layer0_form_span.start != auth0.span.start);
+
+    const emitted1 = [_]EmittedForm{.{
+        .head = "draw",
+        .kvpairs = &.{.{
+            .key = "path",
+            .value = .{ .symbol = "hero" },
+            .origin = &.{.{ .authored = .{ .span = layer0_form_span, .key = "geometry" } }},
+        }},
+        .source_form_idx = root0,
+    }};
+    const invocations1 = [_]Invocation{.{
+        .source_form_idx = root0,
+        .hook_id = "test/draw-v1",
+        .forms = &emitted1,
+        .source_tree = &lowered0.tree,
+    }};
+    var lowered1 = try buildLoweredTree(gpa, &invocations1, &lowered0.tree);
+    defer lowered1.deinit();
+
+    const root1 = lowered1.tree.root[0];
+    const entry1 = lowered1.provenance.lookup(root1) orelse
+        return error.TestUnexpectedNull;
+    try testing.expectEqual(root0, entry1.source_form_idx);
+    try testing.expectEqual(@as(usize, 1), entry1.fields.len);
+    try testing.expectEqualStrings("path", entry1.fields[0].key);
+    const auth1 = entry1.fields[0].origins[0].authored;
+    try testing.expectEqualStrings("geometry", auth1.key.?);
+    // Layer 1's authored span resolves against layer 0's output tree, the
+    // tree that layer ran over.
+    try testing.expectEqual(lowered0.tree.spanOf(root0).start, auth1.span.start);
+    try testing.expectEqual(lowered0.tree.spanOf(root0).end, auth1.span.end);
+}
+
 test "buildLoweredTree: positional atom materializes as a bare symbol child" {
     const gpa = testing.allocator;
 
@@ -3998,7 +4450,7 @@ fn buildNestedSchema(a: Allocator, specs: []const LowerSpec) Allocator.Error!Sch
     for (specs) |s| {
         if (s.lower) {
             const produces = try a.alloc([]const u8, 1);
-            produces[0] = try std.fmt.allocPrint(a, "{s}-normal", .{s.name});
+            produces[0] = try a.print("{s}-normal", .{s.name});
             try forms.append(a, .{ .name = s.name, .open = s.open, .lowering = .{ .hook = "test/identity-v1", .produces = produces } });
             try forms.append(a, .{ .name = produces[0], .open = true });
         } else {

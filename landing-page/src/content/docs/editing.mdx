@@ -263,6 +263,82 @@ The table carries the parse diagnostics beside its rows, so the editor can
 tell it is looking at a recovery. `applyEdits` on the same text throws with
 `errorName` set to `ParseErrors`, for the reason `sjon edit` refused it above.
 
+## Names that survive a move
+
+An address is a position, so it moves when the document does. Insert another
+camera above the wide one and the wide camera's address changes while the
+camera's own text does not. I want a program to keep its hand on that camera
+across a session, and `HostResult.identities` is the handle for it: one row
+per `:name` the schema declares as a cross-reference, keyed by
+`(registry, scope, symbol)`. The registry is the canonical cross-ref target,
+the scope is the outermost-first chain of named parents, and the symbol is
+what the author wrote. The key leaves the address out, so moving the form
+changes the address and leaves the key alone. A resolved row's `address` is
+`{ root, path }`, the two fields an action already takes.
+
+The scene schema on the home page writes `:name` as a plain symbol. That is
+enough to check that a name is a symbol, and not enough to register one. The
+block below spells the schema out with a `camera-name` value-kind, a
+`:cross-ref` targeting `camera`, and the key typed with that kind, so it
+stands on its own. The
+[cross-references lesson](/schemas/reading/cross-references) explains both
+sides of that declaration; the identity row is what the validator makes of
+it.
+
+```js
+import { SjonHost } from "@sjon-lang/web/SjonHost";
+
+const host = await SjonHost.load("./zig-out/bin/sjon.wasm");
+const opts = { projectRoot: null, projectFile: null };
+
+const sceneWithNames = `(plugin :name scene :version "1.0.0"
+  (value-kind :name camera-name :underlying symbol
+    :cross-ref (cross-ref :target camera))
+  (value-kind :name projection :underlying symbol
+    :members (member-set :values [ortho perspective]))
+  (value-kind :name duration :underlying number
+    :unit (unit-shape :required true :allowed [s ms b]))
+
+  (form :name camera
+    (key :name name :type camera-name)
+    (key :name projection :type projection)
+    (key :name zoom :type number :optional true)
+    (key :name delay :type duration :optional true)
+    (key :name alpha :type number :optional true)))`;
+
+const named = sceneWithNames + "\n" + source;
+let result = host.validateDocument(named, opts);
+const wide = result.identities.find((row) => row.symbol === "wide");
+
+console.log(wide); // the key, the status, and the address
+if (wide?.status !== "resolved") throw new Error("wide is not resolved");
+
+const edited = sjon.applyEdits(named, [
+  {
+    op: "replace",
+    root: wide.address.root,
+    path: [...wide.address.path, "zoom"],
+    value: 3,
+  },
+], { layout: "preserve" });
+
+result = host.validateDocument(edited, opts);
+console.log(result.identities.find((row) => row.symbol === "wide").address);
+// { root: 1, path: [] }
+console.log(edited.match(/:zoom (\d+)/)[1]); // 3
+```
+
+A declared name with more than one matching site comes back with
+`status: "ambiguous"` and `address: null`. Two cameras called `wide` are the
+obvious way to earn that; a duplicate under an ambiguous parent scope does the
+same. Keep the key, refuse the address, and ask the author which one they
+meant. Falling back to the first site is how an edit lands on the wrong camera.
+
+After every edit, validate again. An address belongs to one revision, the
+bytes you validated before the action ran, and the next revision has the next
+address. The key is what you carry across. If the row is missing, the name is
+missing; if it is ambiguous, the edit waits.
+
 ## A file that is still being typed
 
 Validation has the same half-written problem, and it is louder about it. The
@@ -271,12 +347,8 @@ schema from the [home page](/) saved as `scene.sjon`, the placeholder gets
 reported like any other wrong value:
 
 ```js
-import { SjonHost } from "@sjon-lang/web/SjonHost";
-
-const host = await SjonHost.load("./zig-out/bin/sjon.wasm");
 const scene = readFileSync("scene.sjon", "utf8");
 const halfDone = scene + "\n(camera :name wide :projection _ :zoom 2)";
-const opts = { projectRoot: null, projectFile: null };
 
 host.validateDocument(halfDone, opts).diagnostics;
 // not_member: form `camera` keyword `:projection` expects `projection`,

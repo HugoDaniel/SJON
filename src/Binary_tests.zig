@@ -125,19 +125,19 @@ test "encode atom: nil" {
     const bin = try encode("nil", ToBinaryOptions.forMode(.compact));
     defer bin.deinit();
     try testing.expectEqual(@as(usize, 16 + 2 + 1 + 1), bin.data.len);
-    try testing.expectEqual(@intFromEnum(Tag.nil), bin.data[bin.data.len - 1]);
+    try testing.expectEqual(@backingInt(Tag.nil), bin.data[bin.data.len - 1]);
 }
 
 test "encode atom: bool true / false" {
     {
         const bin = try encode("true", ToBinaryOptions.forMode(.compact));
         defer bin.deinit();
-        try testing.expectEqual(@intFromEnum(Tag.bool_true), bin.data[bin.data.len - 1]);
+        try testing.expectEqual(@backingInt(Tag.bool_true), bin.data[bin.data.len - 1]);
     }
     {
         const bin = try encode("false", ToBinaryOptions.forMode(.compact));
         defer bin.deinit();
-        try testing.expectEqual(@intFromEnum(Tag.bool_false), bin.data[bin.data.len - 1]);
+        try testing.expectEqual(@backingInt(Tag.bool_false), bin.data[bin.data.len - 1]);
     }
 }
 
@@ -149,7 +149,7 @@ test "encode number: f64 LE bytes" {
     defer bin.deinit();
     // Layout: header(16) + pool(2) + root_count(1) + tag(1) + f64(8)
     try testing.expectEqual(@as(usize, 16 + 2 + 1 + 1 + 8), bin.data.len);
-    try testing.expectEqual(@intFromEnum(Tag.number), bin.data[19]);
+    try testing.expectEqual(@backingInt(Tag.number), bin.data[19]);
     const bits = std.mem.readInt(u64, bin.data[20..28], .little);
     const x: f64 = @bitCast(bits);
     try testing.expectEqual(@as(f64, 2.5), x);
@@ -162,7 +162,7 @@ test "encode string atom" {
     // Header(16). Pool: count=1 → 1 byte, byte_size=3 → 1 byte, len=2 → 1, "hi" → 2.
     // Then root_count=1 → 1, tag=string → 1, pool_idx=0 → 1.
     try testing.expectEqual(@as(usize, 16 + 1 + 1 + 1 + 2 + 1 + 1 + 1), bin.data.len);
-    try testing.expectEqual(@intFromEnum(Tag.string), bin.data[16 + 5 + 1]);
+    try testing.expectEqual(@backingInt(Tag.string), bin.data[16 + 5 + 1]);
 }
 
 test "encode keyword" {
@@ -171,14 +171,14 @@ test "encode keyword" {
     // Pool: 1 entry "foo" — count(1)+byte_size(1)+len(1)+"foo"(3) = 6
     // Roots: count(1)+tag(1)+idx(1) = 3
     try testing.expectEqual(@as(usize, 16 + 6 + 3), bin.data.len);
-    try testing.expectEqual(@intFromEnum(Tag.keyword), bin.data[16 + 6 + 1]);
+    try testing.expectEqual(@backingInt(Tag.keyword), bin.data[16 + 6 + 1]);
 }
 
 test "encode symbol" {
     const bin = try encode("+", ToBinaryOptions.forMode(.compact));
     defer bin.deinit();
     // Pool: count(1)+byte_size(1)+len(1)+"+"(1) = 4 bytes; then root_count(1), then tag.
-    try testing.expectEqual(@intFromEnum(Tag.symbol), bin.data[16 + 4 + 1]);
+    try testing.expectEqual(@backingInt(Tag.symbol), bin.data[16 + 4 + 1]);
 }
 
 test "encode vector [1 2 3]" {
@@ -187,7 +187,7 @@ test "encode vector [1 2 3]" {
     // No strings → empty pool (count=0, byte_size=0) = 2 bytes.
     // Roots: count(1)+vector_tag(1)+elem_count(1) + 3*[number_tag(1)+f64(8)] = 30
     try testing.expectEqual(@as(usize, 16 + 2 + 1 + 1 + 1 + 3 * 9), bin.data.len);
-    try testing.expectEqual(@intFromEnum(Tag.vector), bin.data[16 + 2 + 1]);
+    try testing.expectEqual(@backingInt(Tag.vector), bin.data[16 + 2 + 1]);
 }
 
 test "encode form-bare (camera :ortho :zoom 2)" {
@@ -203,7 +203,7 @@ test "encode form-bare (camera :ortho :zoom 2)" {
     try testing.expectEqual(@as(usize, 16 + 20 + 18), bin.data.len);
     // First non-header byte after pool is root_count=1.
     try testing.expectEqual(@as(u8, 1), bin.data[16 + 20]);
-    try testing.expectEqual(@intFromEnum(Tag.form_bare), bin.data[16 + 20 + 1]);
+    try testing.expectEqual(@backingInt(Tag.form_bare), bin.data[16 + 20 + 1]);
 }
 
 test "encode form-qualified (masagin/verb)" {
@@ -211,7 +211,7 @@ test "encode form-qualified (masagin/verb)" {
     defer bin.deinit();
     // Strings: "verb"(4), "masagin"(7) → pool entries.
     // form_qualified_tag + ns_idx + head_idx + child_count(=0)
-    try testing.expectEqual(@intFromEnum(Tag.form_qualified), bin.data[bin.data.len - 4]);
+    try testing.expectEqual(@backingInt(Tag.form_qualified), bin.data[bin.data.len - 4]);
 }
 
 test "deterministic: encoding same tree twice yields identical bytes" {
@@ -920,7 +920,7 @@ test "wire byte 0x0A appears for unit-suffixed numbers" {
     // not exact offset.
     var found = false;
     for (bin.data) |b| {
-        if (b == @intFromEnum(Tag.number_with_unit)) {
+        if (b == @backingInt(Tag.number_with_unit)) {
             found = true;
             break;
         }
@@ -1112,7 +1112,7 @@ test "tree: fromBinary owns its comment text (no aliasing)" {
 // ---------------------------------------------------------------------------
 
 test "header: bad magic is rejected with InvalidMagic" {
-    var bytes: [16]u8 = .{0} ** 16;
+    var bytes: [16]u8 = @splat(0);
     @memcpy(bytes[0..4], "WRNG");
     bytes[4] = wire_version;
     try testing.expectError(
@@ -1122,7 +1122,7 @@ test "header: bad magic is rejected with InvalidMagic" {
 }
 
 test "header: unknown wire version is rejected unless allow_unknown_versions" {
-    var bytes: [16]u8 = .{0} ** 16;
+    var bytes: [16]u8 = @splat(0);
     @memcpy(bytes[0..4], &wire_magic);
     bytes[4] = 0xFF; // future version
     bytes[5] = 0; // valid flags
@@ -1139,7 +1139,7 @@ test "header: unknown wire version is rejected unless allow_unknown_versions" {
 }
 
 test "header: reserved flag bits trigger InvalidFlags" {
-    var bytes: [16]u8 = .{0} ** 16;
+    var bytes: [16]u8 = @splat(0);
     @memcpy(bytes[0..4], &wire_magic);
     bytes[4] = wire_version;
     bytes[5] = Flag.reserved_mask; // Set a reserved bit
@@ -1154,7 +1154,7 @@ test "header: reserved flag bits trigger InvalidFlags" {
 }
 
 test "header: non-zero reserved bytes 6/7 trigger InvalidFlags" {
-    var bytes: [16]u8 = .{0} ** 16;
+    var bytes: [16]u8 = @splat(0);
     @memcpy(bytes[0..4], &wire_magic);
     bytes[4] = wire_version;
     bytes[5] = 0;
@@ -1169,7 +1169,7 @@ test "header: non-zero reserved bytes 6/7 trigger InvalidFlags" {
 }
 
 test "header: pool_offset != HEADER_SIZE is rejected" {
-    var bytes: [16]u8 = .{0} ** 16;
+    var bytes: [16]u8 = @splat(0);
     @memcpy(bytes[0..4], &wire_magic);
     bytes[4] = wire_version;
     bytes[5] = 0;
@@ -1184,7 +1184,7 @@ test "header: pool_offset != HEADER_SIZE is rejected" {
 }
 
 test "header: roots_offset before pool_offset is rejected" {
-    var bytes: [16]u8 = .{0} ** 16;
+    var bytes: [16]u8 = @splat(0);
     @memcpy(bytes[0..4], &wire_magic);
     bytes[4] = wire_version;
     bytes[5] = 0;
@@ -1199,7 +1199,7 @@ test "header: roots_offset before pool_offset is rejected" {
 }
 
 test "header: roots_offset past end of buffer is rejected" {
-    var bytes: [16]u8 = .{0} ** 16;
+    var bytes: [16]u8 = @splat(0);
     @memcpy(bytes[0..4], &wire_magic);
     bytes[4] = wire_version;
     bytes[5] = 0;
@@ -1331,7 +1331,7 @@ test "raw string: multi-line body round-trips through binary IR" {
     const kp = rebuilt.kvpairHeader(f.children[0]);
     try testing.expectEqualStrings("code", kp.key);
     try testing.expectEqual(.string, rebuilt.tagOf(kp.value));
-    const si: Ast.StringIndex = @enumFromInt(rebuilt.dataOf(kp.value).single);
+    const si: Ast.StringIndex = @fromBackingInt(@intCast(rebuilt.dataOf(kp.value).single));
     // Delimiters on their own lines → leading and trailing `\n` are
     // content (form is pure trivia; no decode-time transformation).
     const want = "\n" ++
@@ -1371,8 +1371,8 @@ test "raw string: identical content from `\"…\"` and `\"\"\"…\"\"\"` shares 
     defer rebuilt.deinit();
     const f = rebuilt.formHeader(rebuilt.root[0]);
     try testing.expectEqual(@as(usize, 2), f.children.len);
-    const a_si: Ast.StringIndex = @enumFromInt(rebuilt.dataOf(f.children[0]).single);
-    const b_si: Ast.StringIndex = @enumFromInt(rebuilt.dataOf(f.children[1]).single);
+    const a_si: Ast.StringIndex = @fromBackingInt(@intCast(rebuilt.dataOf(f.children[0]).single));
+    const b_si: Ast.StringIndex = @fromBackingInt(@intCast(rebuilt.dataOf(f.children[1]).single));
     try testing.expectEqualStrings("hello", rebuilt.stringSlice(a_si));
     try testing.expectEqualStrings("hello", rebuilt.stringSlice(b_si));
 }
@@ -1468,7 +1468,7 @@ test "raw string: UTF-8 multi-byte body round-trips byte-for-byte" {
     defer rebuilt.deinit();
     const f = rebuilt.formHeader(rebuilt.root[0]);
     const kp = rebuilt.kvpairHeader(f.children[0]);
-    const si: Ast.StringIndex = @enumFromInt(rebuilt.dataOf(kp.value).single);
+    const si: Ast.StringIndex = @fromBackingInt(@intCast(rebuilt.dataOf(kp.value).single));
     try testing.expectEqualStrings("héllo 你好 🦀", rebuilt.stringSlice(si));
 }
 
@@ -1497,7 +1497,7 @@ test "raw string: indented multi-line body round-trips with indentation intact" 
     defer rebuilt.deinit();
     const f = rebuilt.formHeader(rebuilt.root[0]);
     const kp = rebuilt.kvpairHeader(f.children[0]);
-    const si: Ast.StringIndex = @enumFromInt(rebuilt.dataOf(kp.value).single);
+    const si: Ast.StringIndex = @fromBackingInt(@intCast(rebuilt.dataOf(kp.value).single));
     try testing.expectEqualStrings(want, rebuilt.stringSlice(si));
 }
 
@@ -1512,7 +1512,7 @@ test "raw string: tab and high-byte content round-trips without alteration" {
     defer rebuilt.deinit();
     const f = rebuilt.formHeader(rebuilt.root[0]);
     const kp = rebuilt.kvpairHeader(f.children[0]);
-    const si: Ast.StringIndex = @enumFromInt(rebuilt.dataOf(kp.value).single);
+    const si: Ast.StringIndex = @fromBackingInt(@intCast(rebuilt.dataOf(kp.value).single));
     try testing.expectEqualStrings("a\tb\xC3\xA9c", rebuilt.stringSlice(si));
 }
 
@@ -1550,7 +1550,7 @@ test "raw string: full-mode binary round-trips raw content (mode does not matter
     defer rebuilt.deinit();
     try testing.expectEqual(@as(usize, 1), rebuilt.root.len);
     try testing.expectEqual(.string, rebuilt.tagOf(rebuilt.root[0]));
-    const si: Ast.StringIndex = @enumFromInt(rebuilt.dataOf(rebuilt.root[0]).single);
+    const si: Ast.StringIndex = @fromBackingInt(@intCast(rebuilt.dataOf(rebuilt.root[0]).single));
     try testing.expectEqualStrings("\nbody\n", rebuilt.stringSlice(si));
 }
 
@@ -1565,12 +1565,12 @@ test "raw string: empty body survives the binary round-trip as empty content" {
     defer rebuilt.deinit();
     const f = rebuilt.formHeader(rebuilt.root[0]);
     const kp = rebuilt.kvpairHeader(f.children[0]);
-    const si: Ast.StringIndex = @enumFromInt(rebuilt.dataOf(kp.value).single);
+    const si: Ast.StringIndex = @fromBackingInt(@intCast(rebuilt.dataOf(kp.value).single));
     try testing.expectEqualStrings("", rebuilt.stringSlice(si));
 }
 
 test "decoder: HEADER_SIZE bytes alone yields Truncated" {
-    var bytes: [16]u8 = .{0} ** 16;
+    var bytes: [16]u8 = @splat(0);
     @memcpy(bytes[0..4], &wire_magic);
     bytes[4] = wire_version;
     std.mem.writeInt(u32, bytes[8..12], HEADER_SIZE, .little);
@@ -1615,7 +1615,7 @@ test "encode number_i64: tag byte 0x0B + i64 LE payload" {
     defer bin.deinit();
     // Layout: header(16) + pool(2) + root_count(1) + tag(1) + i64(8)
     try testing.expectEqual(@as(usize, 16 + 2 + 1 + 1 + 8), bin.data.len);
-    try testing.expectEqual(@intFromEnum(Tag.number_i64), bin.data[19]);
+    try testing.expectEqual(@backingInt(Tag.number_i64), bin.data[19]);
     const bits = std.mem.readInt(u64, bin.data[20..28], .little);
     const v: i64 = @bitCast(bits);
     try testing.expectEqual(@as(i64, 42), v);
@@ -1624,7 +1624,7 @@ test "encode number_i64: tag byte 0x0B + i64 LE payload" {
 test "encode number_i64: i64.min payload is bit-faithful" {
     const bin = try encode("-9223372036854775808", ToBinaryOptions.forMode(.compact));
     defer bin.deinit();
-    try testing.expectEqual(@intFromEnum(Tag.number_i64), bin.data[19]);
+    try testing.expectEqual(@backingInt(Tag.number_i64), bin.data[19]);
     const bits = std.mem.readInt(u64, bin.data[20..28], .little);
     const v: i64 = @bitCast(bits);
     try testing.expectEqual(std.math.minInt(i64), v);
@@ -1635,7 +1635,7 @@ test "encode number_u64: tag byte 0x0C + u64 LE payload" {
     // routes through `.number_u64`.
     const bin = try encode("18446744073709551615", ToBinaryOptions.forMode(.compact));
     defer bin.deinit();
-    try testing.expectEqual(@intFromEnum(Tag.number_u64), bin.data[19]);
+    try testing.expectEqual(@backingInt(Tag.number_u64), bin.data[19]);
     const v = std.mem.readInt(u64, bin.data[20..28], .little);
     try testing.expectEqual(std.math.maxInt(u64), v);
 }
@@ -1768,7 +1768,7 @@ test "encode time: tag byte 0x0E + 5-byte payload (no fractional)" {
     defer bin.deinit();
     // Layout: header(16) + pool(2) + root_count(1) + tag(1) + time(5)
     try testing.expectEqual(@as(usize, 16 + 2 + 1 + 1 + 5), bin.data.len);
-    try testing.expectEqual(@intFromEnum(Tag.time), bin.data[19]);
+    try testing.expectEqual(@backingInt(Tag.time), bin.data[19]);
     try testing.expectEqual(@as(u8, 12), bin.data[20]);
     try testing.expectEqual(@as(u8, 34), bin.data[21]);
     try testing.expectEqual(@as(u8, 56), bin.data[22]);
@@ -1780,7 +1780,7 @@ test "encode time: tag byte 0x0E + 5-byte payload (with fractional)" {
     const bin = try encode("12:34:56.789", ToBinaryOptions.forMode(.compact));
     defer bin.deinit();
     try testing.expectEqual(@as(usize, 16 + 2 + 1 + 1 + 5), bin.data.len);
-    try testing.expectEqual(@intFromEnum(Tag.time), bin.data[19]);
+    try testing.expectEqual(@backingInt(Tag.time), bin.data[19]);
     try testing.expectEqual(@as(u8, 12), bin.data[20]);
     try testing.expectEqual(@as(u8, 34), bin.data[21]);
     try testing.expectEqual(@as(u8, 56), bin.data[22]);
@@ -1822,7 +1822,7 @@ test "encode date: tag byte 0x0D + 4-byte payload" {
     defer bin.deinit();
     // Layout: header(16) + pool(2) + root_count(1) + tag(1) + date(4)
     try testing.expectEqual(@as(usize, 16 + 2 + 1 + 1 + 4), bin.data.len);
-    try testing.expectEqual(@intFromEnum(Tag.date), bin.data[19]);
+    try testing.expectEqual(@backingInt(Tag.date), bin.data[19]);
     const year: u16 = @as(u16, bin.data[20]) | (@as(u16, bin.data[21]) << 8);
     try testing.expectEqual(@as(u16, 2026), year);
     try testing.expectEqual(@as(u8, 11), bin.data[22]); // month

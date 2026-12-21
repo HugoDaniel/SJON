@@ -119,10 +119,10 @@ fn renderPlugin(gpa: Allocator, plugin: Plugin.Plugin) ![]u8 {
         error.WriteFailed => return error.OutOfMemory,
     };
 
-    const rough_z = try gpa.dupeZ(u8, rough.written());
+    const rough_z = try gpa.dupeSentinel(u8, rough.written(), 0);
     defer gpa.free(rough_z);
 
-    var ast = try std.zig.Ast.parse(gpa, rough_z, .zig);
+    var ast = try std.zig.Ast.parse(gpa, rough_z, .{ .mode = .zig });
     defer ast.deinit(gpa);
     if (ast.errors.len != 0) {
         // The emitter produced invalid Zig — a generator bug, not user

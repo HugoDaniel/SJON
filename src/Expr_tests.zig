@@ -765,7 +765,8 @@ test "mod: sign follows the divisor across the sign grid" {
         for (vals) |y| {
             if (y == 0) continue;
             var buf: [64]u8 = undefined;
-            const src = try std.fmt.bufPrintZ(&buf, "(mod {d} {d})", .{ x, y });
+            // bufPrintZ is gone on 0.17; mem.printSentinel is the replacement.
+            const src = try std.mem.printSentinel(&buf, "(mod {d} {d})", .{ x, y }, 0);
             var r = try evalSource(src);
             defer r.deinit();
             const m = r.value.toF64().?;
@@ -4989,7 +4990,7 @@ test "rand-range: stays inside [lo, hi)" {
     var i: i64 = 0;
     while (i < 10) : (i += 1) {
         const buf_alloc = std.heap.page_allocator;
-        const src = try std.fmt.allocPrintSentinel(buf_alloc, "(rand-range 7 {} -2 5)", .{i}, 0);
+        const src = try buf_alloc.printSentinel("(rand-range 7 {} -2 5)", .{i}, 0);
         defer buf_alloc.free(src);
         const v = try evalNumber(src);
         try testing.expect(v >= -2.0 and v < 5.0);
@@ -5004,7 +5005,7 @@ test "rand-int: stays inside [lo, hi] inclusive" {
     var i: i64 = 0;
     while (i < 30) : (i += 1) {
         const buf_alloc = std.heap.page_allocator;
-        const src = try std.fmt.allocPrintSentinel(buf_alloc, "(rand-int 11 {} 0 9)", .{i}, 0);
+        const src = try buf_alloc.printSentinel("(rand-int 11 {} 0 9)", .{i}, 0);
         defer buf_alloc.free(src);
         const v = try evalNumber(src);
         try testing.expect(v >= 0.0 and v <= 9.0);
@@ -5022,13 +5023,13 @@ test "rand-bool: probability extremes" {
     var i: i64 = 0;
     while (i < 30) : (i += 1) {
         const buf_alloc = std.heap.page_allocator;
-        const src0 = try std.fmt.allocPrintSentinel(buf_alloc, "(rand-bool 13 {} 0)", .{i}, 0);
+        const src0 = try buf_alloc.printSentinel("(rand-bool 13 {} 0)", .{i}, 0);
         defer buf_alloc.free(src0);
         var r0 = try evalSource(src0);
         defer r0.deinit();
         try testing.expectEqual(false, r0.value.boolean);
 
-        const src1 = try std.fmt.allocPrintSentinel(buf_alloc, "(rand-bool 13 {} 1)", .{i}, 0);
+        const src1 = try buf_alloc.printSentinel("(rand-bool 13 {} 1)", .{i}, 0);
         defer buf_alloc.free(src1);
         var r1 = try evalSource(src1);
         defer r1.deinit();
@@ -5041,7 +5042,7 @@ test "rand-choice: returns one of the elements" {
     var i: i64 = 0;
     while (i < 60) : (i += 1) {
         const buf_alloc = std.heap.page_allocator;
-        const src = try std.fmt.allocPrintSentinel(buf_alloc, "(rand-choice 17 {} [10 20 30])", .{i}, 0);
+        const src = try buf_alloc.printSentinel("(rand-choice 17 {} [10 20 30])", .{i}, 0);
         defer buf_alloc.free(src);
         const v = try evalNumber(src);
         if (v == 10) seen[0] = true;

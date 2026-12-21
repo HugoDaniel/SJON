@@ -203,7 +203,7 @@ test "labeled call: 33-param signature resolves without a u5-shift panic" {
         for (&arr, 0..) |*n, i| n.* = std.fmt.comptimePrint("a{d}", .{i});
         break :blk arr;
     };
-    const params = [_]Plugin.ValueType{.number} ** N;
+    const params: [N]Plugin.ValueType = @splat(.number);
     const p: Plugin.Plugin = .{
         .name = "big",
         .expr_funcs = &.{.{
@@ -15305,9 +15305,9 @@ fn expectExprArgOrdinal(ordinal: usize) !void {
 
     const src = try exprArgOrdinalSrc(a, ordinal);
     defer a.free(src);
-    const idx = try std.fmt.allocPrint(a, "{d}", .{ordinal});
+    const idx = try a.print("{d}", .{ordinal});
     defer a.free(idx);
-    const prose = try std.fmt.allocPrint(a, "argument {d} expects number", .{ordinal});
+    const prose = try a.print("argument {d} expects number", .{ordinal});
     defer a.free(prose);
 
     var tree = try Parser.parse(a, src);

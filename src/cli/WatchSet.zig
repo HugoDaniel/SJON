@@ -270,10 +270,10 @@ test "scan reports an unreadable subdirectory as a partial set" {
     // *removed*, i.e. a phantom change from a file nobody touched.
     var locked = try tmp.dir.openDir(io, "locked", .{ .iterate = true });
     defer locked.close(io);
-    // `@enumFromInt(0)` is "no permissions" on POSIX and a no-op attribute
+    // `@fromBackingInt(0)` is "no permissions" on POSIX and a no-op attribute
     // word on Windows; the count check below is what decides whether the
     // skip actually took effect, so this stays portable either way.
-    locked.setPermissions(io, @enumFromInt(0)) catch return error.SkipZigTest;
+    locked.setPermissions(io, @fromBackingInt(@intCast(0))) catch return error.SkipZigTest;
     defer locked.setPermissions(io, .default_dir) catch {};
 
     var snap = try scan(testing.allocator, io, root, .{});

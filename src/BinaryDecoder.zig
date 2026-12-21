@@ -617,11 +617,11 @@ test "BinaryDecoder: depth boundary — MAX_TREE_DEPTH+8 refuses, valid 1000-dee
     wire[18] = 1; // root_count
     var off: usize = 19;
     for (0..depth_n) |_| {
-        wire[off] = @intFromEnum(Tag.vector);
+        wire[off] = @backingInt(Tag.vector);
         wire[off + 1] = 1;
         off += 2;
     }
-    wire[off] = @intFromEnum(Tag.nil);
+    wire[off] = @backingInt(Tag.nil);
     try testing.expectError(error.DepthExceeded, fromBinary(gpa, wire, .{}));
     // valid separately-serialized 1000-deep control (a slice of the deeper wire would truncate — a different rejection)
     const ctrl_n: usize = 1000;
@@ -635,11 +635,11 @@ test "BinaryDecoder: depth boundary — MAX_TREE_DEPTH+8 refuses, valid 1000-dee
     ctrl[18] = 1;
     var coff: usize = 19;
     for (0..ctrl_n) |_| {
-        ctrl[coff] = @intFromEnum(Tag.vector);
+        ctrl[coff] = @backingInt(Tag.vector);
         ctrl[coff + 1] = 1;
         coff += 2;
     }
-    ctrl[coff] = @intFromEnum(Tag.nil);
+    ctrl[coff] = @backingInt(Tag.nil);
     var decoded = try fromBinary(gpa, ctrl, .{});
     defer decoded.deinit();
     try testing.expectEqual(@as(usize, 1), decoded.root.len);

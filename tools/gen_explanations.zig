@@ -93,24 +93,24 @@ fn render(gpa: Allocator, stderr: *Io.Writer) ![]u8 {
 
     try buf.appendSlice(gpa, "[\n");
 
-    const fields = @typeInfo(sjon.Ast.Diagnostic.Code).@"enum".fields;
-    inline for (fields, 0..) |f, i| {
+    const field_names = @typeInfo(sjon.Ast.Diagnostic.Code).@"enum".field_names;
+    inline for (field_names, 0..) |field_name, i| {
         // `Explanations` has its own completeness test, so a null here means
         // that test was skipped or the two drifted — either way, emitting a
         // catalogue with a hole would ship a 404 from every editor.
-        const entry = sjon.Explanations.lookup(f.name) orelse {
-            try stderr.print("gen-explanations: no explanation for `{s}`\n", .{f.name});
+        const entry = sjon.Explanations.lookup(field_name) orelse {
+            try stderr.print("gen-explanations: no explanation for `{s}`\n", .{field_name});
             return error.MissingExplanation;
         };
 
         try buf.appendSlice(gpa, "  {\n    \"code\": ");
-        try sjon.wasm_common.appendJsonString(&buf, gpa, f.name);
+        try sjon.wasm_common.appendJsonString(&buf, gpa, field_name);
         try buf.appendSlice(gpa, ",\n    \"short\": ");
         try sjon.wasm_common.appendJsonString(&buf, gpa, entry.short);
         try buf.appendSlice(gpa, ",\n    \"long\": ");
         try sjon.wasm_common.appendJsonString(&buf, gpa, entry.long);
         try buf.appendSlice(gpa, "\n  }");
-        if (i + 1 < fields.len) try buf.append(gpa, ',');
+        if (i + 1 < field_names.len) try buf.append(gpa, ',');
         try buf.append(gpa, '\n');
     }
 

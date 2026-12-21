@@ -18,8 +18,10 @@ const print = std.debug.print;
 const scene_src: [:0]const u8 = @embedFile("shapes-scene.sjon");
 
 pub fn main() !void {
-    var gpa_state: std.heap.DebugAllocator(.{}) = .init;
-    defer _ = gpa_state.deinit();
+    var gpa_state: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
+    // Fail loudly instead of silently discarding the leak count — the
+    // inline test below uses testing.allocator, so both paths now gate leaks.
+    defer if (gpa_state.deinit() != 0) @panic("shapes-demo leaked");
     const gpa = gpa_state.allocator();
 
     // ----- 1. Parse ---------------------------------------------------------

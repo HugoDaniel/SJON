@@ -152,9 +152,9 @@ fn describeInvokeFailure(
     code: []const u8,
     detail: []const u8,
 ) Allocator.Error![]const u8 {
-    if (detail.len == 0) return std.fmt.allocPrint(a, "{s}", .{@errorName(err)});
-    if (code.len == 0) return std.fmt.allocPrint(a, "{s}: {s}", .{ @errorName(err), detail });
-    return std.fmt.allocPrint(a, "{s} ({s}): {s}", .{ @errorName(err), code, detail });
+    if (detail.len == 0) return a.print("{s}", .{@errorName(err)});
+    if (code.len == 0) return a.print("{s}: {s}", .{ @errorName(err), detail });
+    return a.print("{s} ({s}): {s}", .{ @errorName(err), code, detail });
 }
 
 /// Run every requested `(provider, source)` pair exactly once and collect
@@ -215,8 +215,7 @@ fn runOne(
     const q = Plugin.splitQualified(req.provider);
     const hit = switch (schema.lookupCrossRefProvider(q.name, q.namespace)) {
         .found => |h| h,
-        else => return .{ .unavailable = try std.fmt.allocPrint(
-            a,
+        else => return .{ .unavailable = try a.print(
             "provider `{s}` is not declared by any loaded plugin",
             .{req.provider},
         ) },
@@ -235,8 +234,7 @@ fn runOne(
         return collectNames(a, sa, names);
     }
 
-    const export_name = hit.provider.wasm_export_name orelse return .{ .unavailable = try std.fmt.allocPrint(
-        a,
+    const export_name = hit.provider.wasm_export_name orelse return .{ .unavailable = try a.print(
         "provider `{s}` declares no `:impl`, so there is nothing to run",
         .{req.provider},
     ) };
@@ -256,8 +254,7 @@ fn runOne(
 fn collectPluginValue(a: Allocator, sa: Allocator, value: Expr.Value) Error!Validator.Extraction {
     const elements = switch (value) {
         .vector => |v| v,
-        else => return .{ .failure = .{ .message = try std.fmt.allocPrint(
-            a,
+        else => return .{ .failure = .{ .message = try a.print(
             "provider returned {s}, but a provider must return a vector of strings",
             .{@tagName(value)},
         ) } },
@@ -268,8 +265,7 @@ fn collectPluginValue(a: Allocator, sa: Allocator, value: Expr.Value) Error!Vali
     for (elements, 0..) |el, i| {
         switch (el) {
             .string => |s| try names.append(sa, s),
-            else => return .{ .failure = .{ .message = try std.fmt.allocPrint(
-                a,
+            else => return .{ .failure = .{ .message = try a.print(
                 "provider returned {s} at index {d}, but every element must be a string",
                 .{ @tagName(el), i },
             ) } },
@@ -287,8 +283,7 @@ fn collectPluginValue(a: Allocator, sa: Allocator, value: Expr.Value) Error!Vali
 /// across two sources in one scope stay the document's business and keep
 /// firing `duplicate_cross_ref_target` at the index pass.
 fn collectNames(a: Allocator, sa: Allocator, names: []const []const u8) Error!Validator.Extraction {
-    if (names.len > MAX_EXTRACTED_NAMES) return .{ .failure = .{ .message = try std.fmt.allocPrint(
-        a,
+    if (names.len > MAX_EXTRACTED_NAMES) return .{ .failure = .{ .message = try a.print(
         "provider returned {d} names, over the {d}-name ceiling for one source",
         .{ names.len, MAX_EXTRACTED_NAMES },
     ) } };
@@ -487,7 +482,7 @@ test "fulfill: the per-source name ceiling trips" {
     const a = arena.allocator();
 
     const over = try a.alloc([]const u8, MAX_EXTRACTED_NAMES + 1);
-    for (over, 0..) |*n, i| n.* = try std.fmt.allocPrint(a, "u_{d}", .{i});
+    for (over, 0..) |*n, i| n.* = try a.print("u_{d}", .{i});
 
     var mock: MockInvoker = .{ .outcome = .{ .value = try stringVector(a, over) } };
     const requests = [_]Validator.ExtractionRequest{.{ .provider = "glsl/lines", .source = "src" }};

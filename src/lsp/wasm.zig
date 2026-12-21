@@ -468,8 +468,7 @@ fn handleDiagnostic(id: ?std.json.Value, params: ?std.json.Value) void {
     defer arena_state.deinit();
     const arena = arena_state.allocator();
 
-    const current_id = std.fmt.allocPrint(
-        arena,
+    const current_id = arena.print(
         "{d}:{d}",
         .{ doc.version, handler.schema_generation },
     ) catch {
@@ -783,7 +782,7 @@ fn appendCompletionItems(
         try buf.appendSlice(a, "{\"label\":");
         try appendJsonString(buf, it.label);
         try buf.appendSlice(a, ",\"kind\":");
-        try appendUint(buf, @intFromEnum(it.kind));
+        try appendUint(buf, @backingInt(it.kind));
         if (it.detail.len > 0) {
             try buf.appendSlice(a, ",\"detail\":");
             try appendJsonString(buf, it.detail);
@@ -796,13 +795,13 @@ fn appendCompletionItems(
             try buf.appendSlice(a, ",\"insertText\":");
             try appendJsonString(buf, snippet);
             try buf.appendSlice(a, ",\"insertTextFormat\":");
-            try appendUint(buf, @intFromEnum(it.insert_text_format));
+            try appendUint(buf, @backingInt(it.insert_text_format));
         }
         if (it.tags.len > 0) {
             try buf.appendSlice(a, ",\"tags\":[");
             for (it.tags, 0..) |t, ti| {
                 if (ti > 0) try buf.append(a, ',');
-                try appendUint(buf, @intFromEnum(t));
+                try appendUint(buf, @backingInt(t));
             }
             try buf.append(a, ']');
         }
@@ -1203,7 +1202,7 @@ fn appendInlayHints(
         // zero member, and "no kind" is a distinct client behaviour.
         if (h.kind) |kind| {
             try buf.appendSlice(a, ",\"kind\":");
-            try appendUint(buf, @intFromEnum(kind));
+            try appendUint(buf, @backingInt(kind));
         }
         if (h.padding_left) try buf.appendSlice(a, ",\"paddingLeft\":true");
         if (h.padding_right) try buf.appendSlice(a, ",\"paddingRight\":true");
@@ -1896,7 +1895,7 @@ fn appendDocumentHighlights(
         try buf.appendSlice(a, "{\"range\":");
         try appendRange(buf, start, end);
         try buf.appendSlice(a, ",\"kind\":");
-        try buf.print(a, "{d}", .{@intFromEnum(hl.kind)});
+        try buf.print(a, "{d}", .{@backingInt(hl.kind)});
         try buf.append(a, '}');
     }
     try buf.append(a, ']');
@@ -2040,7 +2039,7 @@ fn appendDiagnosticItems(
             try buf.appendSlice(a, ",\"tags\":[");
             for (d.tags, 0..) |t, ti| {
                 if (ti > 0) try buf.append(a, ',');
-                try appendUint(buf, @intFromEnum(t));
+                try appendUint(buf, @backingInt(t));
             }
             try buf.append(a, ']');
         }
@@ -2191,7 +2190,7 @@ fn sendShowMessage(kind: MessageKind, message: []const u8) void {
     var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(wasm_allocator);
     buf.appendSlice(wasm_allocator, "{\"jsonrpc\":\"2.0\",\"method\":\"window/showMessage\",\"params\":{\"type\":") catch return;
-    appendUint(&buf, @intFromEnum(kind)) catch return;
+    appendUint(&buf, @backingInt(kind)) catch return;
     buf.appendSlice(wasm_allocator, ",\"message\":") catch return;
     appendJsonString(&buf, message) catch return;
     buf.appendSlice(wasm_allocator, "}}") catch return;
@@ -2773,7 +2772,7 @@ test "completion at a completed key carries textEdit for the key token" {
         try std.testing.expectEqual(@as(i64, 0), range.get("end").?.object.get("line").?.integer);
         try std.testing.expectEqual(@as(i64, 26), range.get("end").?.object.get("character").?.integer);
         const label = item.get("label").?.string;
-        const expected = try std.fmt.allocPrint(wasm_allocator, "load-op {s}", .{label});
+        const expected = try wasm_allocator.print("load-op {s}", .{label});
         defer wasm_allocator.free(expected);
         try std.testing.expectEqualStrings(expected, te.object.get("newText").?.string);
     }

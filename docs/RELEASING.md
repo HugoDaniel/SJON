@@ -1,6 +1,6 @@
 # Releasing SJON
 
-Use Zig 0.16.x throughout, including commands started by package scripts.
+Use Zig 0.17.1 throughout, including commands started by package scripts.
 On machines whose `BASH_ENV` changes PATH, set `BASH_ENV=/dev/null` and prepend
 the installed 0.16 toolchain directory for the invocation. Do not change the
 global Zig selection to run a release.
@@ -65,7 +65,7 @@ cargo publish --manifest-path hosts/rust/Cargo.toml
 
 Create a crates.io account, verify its email address, and enter a publishing
 API token at the `cargo login` prompt. Verify the uploaded version with
-`cargo info sjon-host@1.8.0`, then build a fresh registry consumer. The crate
+`cargo info sjon-host@1.9.0`, then build a fresh registry consumer. The crate
 requires Rust 1.92 and a matching external `sjon.wasm`; it does not require
 Zig when using a prebuilt artifact. Instructions are in the
 [Rust README](../hosts/rust/README.md).
@@ -89,6 +89,22 @@ so consumer instructions must live in shipped docs. Prepare a GitHub Release
 body from the version's changelog entry and attach matching WASM/binary
 artifacts with SHA-256 checksums. Do not retarget an existing release tag.
 
+### GitHub Release and artifacts
+
+With the tag already pushed:
+
+```sh
+scripts/publish-gh-release.sh            # build from the tag, hash, check auth; print the plan
+scripts/publish-gh-release.sh --publish  # create or update the release, upload, verify downloads
+```
+
+It builds from `git archive v<version>`, not the working tree, and uploads
+`sjon.wasm`, `sjon-binary.wasm`, `sjon-lsp.wasm`, and `SHA256SUMS`. Re-running
+is safe: an existing release is updated in place with `--clobber`, and the
+published assets are downloaded again and checked against `SHA256SUMS`.
+Publishing needs an account with release write access: `gh auth switch --user
+<owner>`, or `GH_TOKEN=<token with repo write>`.
+
 After candidate acceptance, source and npm publication use:
 
 ```sh
@@ -98,7 +114,8 @@ scripts/publish-npm.sh --publish
 
 Source push, npm publication, GitHub Release creation, and website deployment
 are separate operations. The mirror does not create a GitHub Release or deploy
-the site. Obtain the website's actual deployment procedure before recording
+the site; `scripts/publish-gh-release.sh` creates or updates the release and
+its artifacts. Obtain the website's actual deployment procedure before recording
 that channel as released. Verify each published npm version independently,
 install from the registry in a fresh project, and repeat consumer checks.
 Check both source remotes and the live site, retaining candidate identities,

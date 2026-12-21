@@ -50,6 +50,9 @@ const core_plugin = @import("plugins/core.zig");
 const SchemaExport = @import("SchemaExport/SchemaExport.zig");
 const LoweringGraph = @import("LoweringGraph.zig");
 const Sha256Pin = @import("Sha256Pin.zig");
+/// JSON primitives shared with the wasm envelopes. `wasm_common` is a
+/// leaf over `std + Ast + Expr + Validator` (no Host import — no cycle).
+const common = @import("wasm_common.zig");
 
 const native_plugin_exec = builtin.target.cpu.arch != .wasm32 and build_options.plugin_exec;
 
@@ -63,7 +66,7 @@ const PluginRuntime = if (native_plugin_exec) @import("PluginRuntime.zig") else 
 // implementation on freestanding/wasm targets. Wasm hosts inject their
 // own `resolver` via `HostOptions` — the auto-fs-resolver branch in
 // `validateDocument` is hard-disabled for those targets.
-const FilesystemResolver = if (builtin.os.tag == .freestanding) struct {
+const FilesystemResolver = if (builtin.target.os.tag == .freestanding) struct {
     pub const Stub = void;
 } else @import("FilesystemResolver.zig");
 
@@ -363,6 +366,97 @@ pub const IdentityRow = struct {
     /// Null exactly for ambiguous. Borrows from `HostResult.arena`.
     address: ?IdentityAddress,
 };
+
+// ---------------------------------------------------------------------
+// Identity-row JSON — one writer, two envelopes
+// ---------------------------------------------------------------------
+//
+// The wasm host envelope and the CLI's `inspect` envelope both print the
+// same row shape, so the serializer lives beside the types it encodes
+// and both callers share it. The row bytes cannot drift between them.
+
+/// Append `rows` as a compact JSON array (`[` + comma-separated rows +
+/// `]`), each row through `appendIdentityRowJson`. Opens no object field:
+/// `wasm_host_json.writeHostResult` opens the `identities` field and
+/// calls this for the payload; the CLI's inspect writer calls it under
+/// the same field name. Row order is the projection's deterministic
+/// `(registry, scope, symbol)` order — this writer never re-sorts.
+pub fn appendIdentityRowsJson(
+    buf: *std.ArrayList(u8),
+    a: Allocator,
+    rows: []const IdentityRow,
+) Allocator.Error!void {
+    try buf.append(a, '[');
+    for (rows, 0..) |row, i| {
+        if (i > 0) try buf.append(a, ',');
+        try appendIdentityRowJson(buf, a, row);
+    }
+    try buf.append(a, ']');
+}
+
+/// One identity row as `{"registry":"…","scope":[…],"symbol":"…",
+/// "status":"resolved"|"ambiguous","address":{…}|null}`. Row order is
+/// the projection's deterministic `(registry, scope, symbol)` order —
+/// this writer never re-sorts.
+pub fn appendIdentityRowJson(
+    buf: *std.ArrayList(u8),
+    a: Allocator,
+    row: IdentityRow,
+) Allocator.Error!void {
+    try buf.appendSlice(a, "{\"registry\":");
+    try common.appendJsonString(buf, a, row.registry);
+    try buf.appendSlice(a, ",\"scope\":[");
+    for (row.scope, 0..) |link, i| {
+        if (i > 0) try buf.append(a, ',');
+        try appendIdentityScopeJson(buf, a, link);
+    }
+    try buf.appendSlice(a, "],\"symbol\":");
+    try common.appendJsonString(buf, a, row.symbol);
+    try buf.appendSlice(a, ",\"status\":\"");
+    try buf.appendSlice(a, @tagName(row.status));
+    try buf.appendSlice(a, "\",\"address\":");
+    if (row.address) |addr| {
+        try appendIdentityAddressJson(buf, a, addr);
+    } else {
+        try buf.appendSlice(a, "null");
+    }
+    try buf.append(a, '}');
+}
+
+/// One lexical-scope prefix as `{"registry":"…","symbol":"…"}` — the
+/// stable parent identity, never a `ScopeId`/AST-offset encoding.
+pub fn appendIdentityScopeJson(
+    buf: *std.ArrayList(u8),
+    a: Allocator,
+    link: IdentityScope,
+) Allocator.Error!void {
+    try buf.appendSlice(a, "{\"registry\":");
+    try common.appendJsonString(buf, a, link.registry);
+    try buf.appendSlice(a, ",\"symbol\":");
+    try common.appendJsonString(buf, a, link.symbol);
+    try buf.append(a, '}');
+}
+
+/// One resolved address as `{"root":N,"path":[…]}`. Path steps are the
+/// action grammar's two spellings: a string names a keyword value, an
+/// unsigned number names a positional/vector element.
+pub fn appendIdentityAddressJson(
+    buf: *std.ArrayList(u8),
+    a: Allocator,
+    addr: IdentityAddress,
+) Allocator.Error!void {
+    try buf.appendSlice(a, "{\"root\":");
+    try common.appendUint(buf, a, addr.root);
+    try buf.appendSlice(a, ",\"path\":[");
+    for (addr.path, 0..) |step, i| {
+        if (i > 0) try buf.append(a, ',');
+        switch (step) {
+            .key => |k| try common.appendJsonString(buf, a, k),
+            .index => |n| try common.appendUint(buf, a, n),
+        }
+    }
+    try buf.appendSlice(a, "]}");
+}
 
 pub const HostResult = struct {
     arena: std.heap.ArenaAllocator,
@@ -934,14 +1028,14 @@ fn prepareDocument(
     // Freestanding/wasm builds have no `Dir.cwd()`, so the branch is
     // gated at comptime and the local handle is replaced with a stub —
     // wasm hosts always inject `options.resolver` themselves.
-    var owned_default_resolver: ?(if (builtin.os.tag == .freestanding) void else FilesystemResolver) = null;
-    defer if (comptime builtin.os.tag != .freestanding) {
+    var owned_default_resolver: ?(if (builtin.target.os.tag == .freestanding) void else FilesystemResolver) = null;
+    defer if (comptime builtin.target.os.tag != .freestanding) {
         if (owned_default_resolver) |*r| r.deinit();
     };
 
     const effective_resolver: ?Resolver.Resolver = blk: {
         if (options.resolver) |r| break :blk r;
-        if (comptime builtin.os.tag == .freestanding) break :blk null;
+        if (comptime builtin.target.os.tag == .freestanding) break :blk null;
         // Schema-only inline preparation never consults the project index.
         // Reading it would surface diagnostics for an unrelated project and
         // make an editor open files the document never references.
@@ -971,7 +1065,7 @@ fn prepareDocument(
     // is still indexed. Best-effort: an injected `options.resolver` (wasm
     // hosts) exposes no name enumeration, so the pool stays empty there.
     var project_plugin_names: []const []const u8 = &.{};
-    if (comptime builtin.os.tag != .freestanding) {
+    if (comptime builtin.target.os.tag != .freestanding) {
         if (owned_default_resolver) |*r| {
             var names: std.ArrayList([]const u8) = .empty;
             var name_it = r.iterateProjectPlugins();
@@ -997,8 +1091,7 @@ fn prepareDocument(
                 .phase = .manifest,
                 .code = .unresolved_plugin,
                 .severity = .err,
-                .message = try std.fmt.allocPrint(
-                    a,
+                .message = try a.print(
                     "no resolver configured for `(use-plugin \"{s}\" …)`",
                     .{parsed.reference.name},
                 ),
@@ -1049,8 +1142,7 @@ fn prepareDocument(
                         .phase = .manifest,
                         .code = .duplicate_plugin_name,
                         .severity = .err,
-                        .message = try std.fmt.allocPrint(
-                            a,
+                        .message = try a.print(
                             "(use-plugin \"{s}\" …) resolves to plugin `:name {s}` already loaded by an earlier reference",
                             .{ parsed.reference.name, new_name },
                         ),
@@ -1082,8 +1174,7 @@ fn prepareDocument(
                             .phase = .manifest,
                             .code = .plugin_wasm_required,
                             .severity = .err,
-                            .message = try std.fmt.allocPrint(
-                                a,
+                            .message = try a.print(
                                 "(use-plugin \"{s}\" …) manifest declares {d} `:impl \"wasm:…\"` export(s) but resolver returned no wasm bytes",
                                 .{ parsed.reference.name, missing_count },
                             ),
@@ -1345,7 +1436,7 @@ fn runLoweringStages(
                 path[1] = try a.dupe(u8, "lowering");
                 try diags.append(a, try wrapDiagnostic(a, .{
                     .span = active_tree.spanOf(inv.source_form_idx),
-                    .message = try std.fmt.allocPrint(a, "form `({s} …)` would lower beyond the maximum staging depth of {d} layers", .{ head, Lowering.MAX_LOWERING_STAGES }),
+                    .message = try a.print("form `({s} …)` would lower beyond the maximum staging depth of {d} layers", .{ head, Lowering.MAX_LOWERING_STAGES }),
                     .severity = .err,
                     .code = .lowering_output_too_large,
                     .path = path,
@@ -1924,11 +2015,11 @@ fn identityScopeChains(
         try out.append(t, .{ .prefixes = &.{}, .ambiguous = false });
         return;
     }
-    const raw = @intFromEnum(scope);
+    const raw = @backingInt(scope);
     // `lexical_id` is bits 32-62 — a 31-bit field, with the lexical tag
     // itself in bit 63 — so the shift needs the mask or every opener
     // lookup misses by 2^31 (`ScopeId`'s encoding).
-    const opener: Ast.NodeIndex = @enumFromInt(@as(u32, @truncate((raw >> 32) & 0x7FFF_FFFF)));
+    const opener: Ast.NodeIndex = @fromBackingInt(@intCast(@as(u32, @truncate((raw >> 32) & 0x7FFF_FFFF))));
 
     for (attempts, 0..) |att, i| {
         if (att.site.tree_idx != 0) continue;
@@ -2146,7 +2237,7 @@ pub fn loadProject(
     // implementation on freestanding/wasm. The branch is comptime-gated;
     // wasm hosts that want eager project loading would route through
     // their own resolver implementation (out of scope for this API).
-    if (comptime builtin.os.tag != .freestanding) {
+    if (comptime builtin.target.os.tag != .freestanding) {
         if (options.project_root) |root| if (options.io) |io| {
             const project_file = if (options.project_file) |pf|
                 try a.dupe(u8, pf)
@@ -2162,7 +2253,7 @@ pub fn loadProject(
             }
 
             if (fs.getProjectSource()) |src| {
-                project_source = try a.dupeZ(u8, src);
+                project_source = try a.dupeSentinel(u8, src, 0);
                 project_uri = try buildFileUri(a, project_file);
             }
 
@@ -2266,8 +2357,7 @@ fn registerProjectPluginWasm(
                 .phase = .manifest,
                 .code = failure.code,
                 .severity = .err,
-                .message = try std.fmt.allocPrint(
-                    a,
+                .message = try a.print(
                     "plugin `{s}` (`{s}`): {s}",
                     .{ plugin.name, manifest_path, failure.detail },
                 ),
@@ -2402,13 +2492,11 @@ const ManifestSourceAnchor = union(enum) {
 
     fn notAManifestMessage(self: ManifestSourceAnchor, a: Allocator) Allocator.Error![]const u8 {
         return switch (self) {
-            .project_file => |path| std.fmt.allocPrint(
-                a,
+            .project_file => |path| a.print(
                 "manifest at `{s}` is not a (plugin …) form",
                 .{path},
             ),
-            .preload_index => |idx| std.fmt.allocPrint(
-                a,
+            .preload_index => |idx| a.print(
                 "preloaded manifest source {d} is not a single (plugin …) form",
                 .{idx},
             ),
@@ -2830,17 +2918,15 @@ fn formatEvalErrorMessage(
         .plugin_func_alloc_failed,
         => try formatRuntimeFailureMessage(a, head, code, wasm_plugin_invoker.lastFailure()),
         else => switch (err) {
-            error.TypeMismatch => try std.fmt.allocPrint(
-                a,
+            error.TypeMismatch => try a.print(
                 "`({s} …)` rejected its evaluated arguments: a value is outside the function's domain",
                 .{head},
             ),
-            error.DivisionByZero => try std.fmt.allocPrint(
-                a,
+            error.DivisionByZero => try a.print(
                 "division by zero while evaluating `({s} …)`",
                 .{head},
             ),
-            else => try std.fmt.allocPrint(a, "{s} while evaluating `({s} …)`", .{ @errorName(err), head }),
+            else => try a.print("{s} while evaluating `({s} …)`", .{ @errorName(err), head }),
         },
     };
 }
@@ -2994,20 +3080,18 @@ fn formatRuntimeFailureMessage(
         else => "plugin function failed",
     };
     if (detail.len > 0 and failure_code.len > 0) {
-        return try std.fmt.allocPrint(
-            a,
+        return try a.print(
             "{s} in `({s} …)`: [{s}] {s}",
             .{ prefix, head, failure_code, detail },
         );
     }
     if (detail.len > 0) {
-        return try std.fmt.allocPrint(
-            a,
+        return try a.print(
             "{s} in `({s} …)`: {s}",
             .{ prefix, head, detail },
         );
     }
-    return try std.fmt.allocPrint(a, "{s} in `({s} …)`", .{ prefix, head });
+    return try a.print("{s} in `({s} …)`", .{ prefix, head });
 }
 
 const freeAggregateDiagnostics = Ast.Diagnostic.freeOwnedSlice;
@@ -3055,8 +3139,7 @@ fn wrapForeignDiagnostic(
     ref_head_span: Ast.Span,
 ) Allocator.Error!HostDiagnostic {
     const path = try Ast.dupePath(a, d.path);
-    const message = try std.fmt.allocPrint(
-        a,
+    const message = try a.print(
         "in resolved manifest for `(use-plugin \"{s}\" …)` (manifest offset {d}): {s}",
         .{ reference.name, d.span.start, d.message },
     );
@@ -3129,8 +3212,7 @@ fn loadResolvedManifest(
                 .phase = .manifest,
                 .code = .invalid_manifest,
                 .severity = .err,
-                .message = try std.fmt.allocPrint(
-                    a,
+                .message = try a.print(
                     "manifest for `(use-plugin \"{s}\" …)` is not a (plugin …) form",
                     .{reference.name},
                 ),
@@ -3166,8 +3248,7 @@ fn loadResolvedManifest(
         // allocPrint can OOM before we hand the plugin's arena off to
         // `plugin_results`; release it eagerly via the inner-block
         // errdefer, then deinit on the success path right before return.
-        const mismatch_message = std.fmt.allocPrint(
-            a,
+        const mismatch_message = a.print(
             "(use-plugin \"{s}\" …) resolved to a manifest whose :name is `{s}`",
             .{ reference.name, loaded.plugin.name },
         ) catch |err| {
@@ -3201,14 +3282,12 @@ fn loadResolvedManifest(
             // unversioned plugin is a mismatch too, and the message says
             // which of the two it is.
             const mismatch_message = if (loaded.plugin.version.len == 0)
-                std.fmt.allocPrint(
-                    a,
+                a.print(
                     "(use-plugin \"{s}\" :version \"{s}\") pin, but the manifest declares no :version",
                     .{ reference.name, pinned_version },
                 )
             else
-                std.fmt.allocPrint(
-                    a,
+                a.print(
                     "(use-plugin \"{s}\" :version \"{s}\") pin differs from manifest :version `{s}`",
                     .{ reference.name, pinned_version, loaded.plugin.version },
                 );
@@ -3250,8 +3329,7 @@ fn loadResolvedManifest(
                         .phase = .manifest,
                         .code = .plugin_wasm_self_hash_mismatch,
                         .severity = .err,
-                        .message = std.fmt.allocPrint(
-                            a,
+                        .message = a.print(
                             "manifest `:wasm-sha256 {s}` does not match wasm bytes (actual `sha256-{s}`)",
                             .{ stamp, actual_hex },
                         ) catch |err| {
@@ -3308,8 +3386,7 @@ fn enforceHashPin(
             .phase = .manifest,
             .code = .plugin_hash_mismatch,
             .severity = .err,
-            .message = try std.fmt.allocPrint(
-                a,
+            .message = try a.print(
                 "(use-plugin \"{s}\" :hash \"{s}\") pin is malformed; expected `sha256-<64 lowercase hex chars>`",
                 .{ ref.name, pin },
             ),
@@ -3325,8 +3402,7 @@ fn enforceHashPin(
             .phase = .manifest,
             .code = .plugin_hash_mismatch,
             .severity = .err,
-            .message = try std.fmt.allocPrint(
-                a,
+            .message = try a.print(
                 "(use-plugin \"{s}\" :hash \"{s}\") pin set but the resolved manifest has no wasm to hash",
                 .{ ref.name, pin },
             ),
@@ -3346,8 +3422,7 @@ fn enforceHashPin(
             .phase = .manifest,
             .code = .plugin_hash_mismatch,
             .severity = .err,
-            .message = try std.fmt.allocPrint(
-                a,
+            .message = try a.print(
                 "(use-plugin \"{s}\" :hash \"{s}\") pin does not match wasm bytes (actual `sha256-{s}`)",
                 .{ ref.name, pin, actual_hex },
             ),
@@ -3619,7 +3694,7 @@ pub const ManifestMeta = struct {
 pub fn manifestMeta(gpa: Allocator, a: Allocator, source: []const u8) Error!ManifestMeta {
     const empty: ManifestMeta = .{ .name = null, .wasm_impls = &.{} };
 
-    const src = try gpa.dupeZ(u8, source);
+    const src = try gpa.dupeSentinel(u8, source, 0);
     defer gpa.free(src);
 
     var tree = try Parser.parse(gpa, src);

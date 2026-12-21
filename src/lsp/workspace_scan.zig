@@ -186,7 +186,7 @@ test "collect: finds nested .sjon files and ignores other extensions" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{&tmp.sub_path});
+    const root = try a.print(".zig-cache/tmp/{s}", .{&tmp.sub_path});
 
     const scan = try collect(a, io, root, .{});
     const files = scan.files;
@@ -211,7 +211,7 @@ test "collect: skips build outputs, package dirs, and dot-directories" {
     try tmp.dir.writeFile(io, .{ .sub_path = "keep.sjon", .data = "(a)" });
     for ([_][]const u8{ "zig-out", "node_modules", "target", "dist", ".git" }) |dir_name| {
         try tmp.dir.createDirPath(io, dir_name);
-        const path = try std.fmt.allocPrint(testing.allocator, "{s}/buried.sjon", .{dir_name});
+        const path = try testing.allocator.print("{s}/buried.sjon", .{dir_name});
         defer testing.allocator.free(path);
         try tmp.dir.writeFile(io, .{ .sub_path = path, .data = "(b)" });
     }
@@ -219,7 +219,7 @@ test "collect: skips build outputs, package dirs, and dot-directories" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{&tmp.sub_path});
+    const root = try a.print(".zig-cache/tmp/{s}", .{&tmp.sub_path});
 
     const files = (try collect(a, io, root, .{})).files;
     try testing.expectEqual(@as(usize, 1), files.len);
@@ -239,7 +239,7 @@ test "collect: a dot-file is skipped but a dotted name is not" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{&tmp.sub_path});
+    const root = try a.print(".zig-cache/tmp/{s}", .{&tmp.sub_path});
 
     const files = (try collect(a, io, root, .{})).files;
     try testing.expectEqual(@as(usize, 1), files.len);
@@ -252,7 +252,7 @@ test "collect: the entry ceiling stops the walk instead of running unbounded" {
     const io = testing.io;
 
     for (0..6) |i| {
-        const name = try std.fmt.allocPrint(testing.allocator, "f{d}.sjon", .{i});
+        const name = try testing.allocator.print("f{d}.sjon", .{i});
         defer testing.allocator.free(name);
         try tmp.dir.writeFile(io, .{ .sub_path = name, .data = "(a)" });
     }
@@ -260,7 +260,7 @@ test "collect: the entry ceiling stops the walk instead of running unbounded" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const root = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{&tmp.sub_path});
+    const root = try a.print(".zig-cache/tmp/{s}", .{&tmp.sub_path});
 
     // Ceiling below the file count: the walk returns what it had rather
     // than continuing, and reports that it stopped so the transport can
@@ -293,12 +293,12 @@ test "workspace contexts: scan entry budget is shared across roots" {
     try tmp.dir.createDirPath(io, "root-a");
     try tmp.dir.createDirPath(io, "root-b");
     for ([_][]const u8{ "a1.sjon", "a2.sjon", "a3.sjon" }) |name| {
-        const sub_path = try std.fmt.allocPrint(testing.allocator, "root-a/{s}", .{name});
+        const sub_path = try testing.allocator.print("root-a/{s}", .{name});
         defer testing.allocator.free(sub_path);
         try tmp.dir.writeFile(io, .{ .sub_path = sub_path, .data = "(a)" });
     }
     for ([_][]const u8{ "b1.sjon", "b2.sjon", "b3.sjon" }) |name| {
-        const sub_path = try std.fmt.allocPrint(testing.allocator, "root-b/{s}", .{name});
+        const sub_path = try testing.allocator.print("root-b/{s}", .{name});
         defer testing.allocator.free(sub_path);
         try tmp.dir.writeFile(io, .{ .sub_path = sub_path, .data = "(b)" });
     }
@@ -306,13 +306,11 @@ test "workspace contexts: scan entry budget is shared across roots" {
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const first_root = try std.fmt.allocPrint(
-        a,
+    const first_root = try a.print(
         ".zig-cache/tmp/{s}/root-a",
         .{&tmp.sub_path},
     );
-    const second_root = try std.fmt.allocPrint(
-        a,
+    const second_root = try a.print(
         ".zig-cache/tmp/{s}/root-b",
         .{&tmp.sub_path},
     );

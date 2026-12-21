@@ -690,7 +690,7 @@ fn compileForm(
             switch (try dryRunLeaf(arena, gpa, tree, child, schema, outer_env)) {
                 .value => dest.* = try makeNode(arena, .{ .pure_expr = child }),
                 .eval_failed => |err| {
-                    const msg = try std.fmt.allocPrint(arena, "(pure …) expression failed to evaluate at cycle 0: {s}", .{@errorName(err)});
+                    const msg = try arena.print("(pure …) expression failed to evaluate at cycle 0: {s}", .{@errorName(err)});
                     try diags.append(arena, try exprLeafDiag(arena, hdr, .pattern_value_eval_failed, msg));
                     dest.* = try makeNode(arena, .silence);
                 },
@@ -1528,7 +1528,7 @@ fn binPureExprLeaf(
         },
         .eval_failed => |err| {
             const diags = ctx.diags.?;
-            const msg = try std.fmt.allocPrint(arena, "(pure …) expression failed to evaluate at cycle 0: {s}", .{@errorName(err)});
+            const msg = try arena.print("(pure …) expression failed to evaluate at cycle 0: {s}", .{@errorName(err)});
             try diags.append(arena, try exprLeafDiagBin(arena, head, head_span, .pattern_value_eval_failed, msg));
             return makeNode(arena, .silence);
         },
@@ -2597,7 +2597,7 @@ fn roundTrip(gpa: Allocator, haps: []const Hap) !void {
     const text = try serializeHaps(arena, haps);
 
     // Parse the serialized text back into a tree.
-    const src = try arena.dupeZ(u8, text);
+    const src = try arena.dupeSentinel(u8, text, 0);
     var tree = try Parser.parse(gpa, src);
     defer tree.deinit();
     try testing.expect(!tree.hasErrors());
@@ -4007,7 +4007,7 @@ test "binary eval entries: a literal-only pattern takes no retained copy (bytes-
     const big = try testing.allocator.alloc(u8, literal_len);
     defer testing.allocator.free(big);
     @memset(big, 'x');
-    const src = try std.fmt.allocPrintSentinel(testing.allocator, "(pure \"{s}\")", .{big}, 0);
+    const src = try testing.allocator.printSentinel("(pure \"{s}\")", .{big}, 0);
     defer testing.allocator.free(src);
     var tree = try Parser.parse(testing.allocator, src);
     defer tree.deinit();
@@ -4066,7 +4066,7 @@ fn handWire(gpa: Allocator, flags: u8, pool_entries: []const []const u8, root_co
     try out.append(gpa, flags);
     try out.appendSlice(gpa, &.{ 0x00, 0x00 }); // reserved
     try out.appendSlice(gpa, &std.mem.toBytes(@as(u32, binfmt.HEADER_SIZE))); // pool_offset
-    try out.appendSlice(gpa, &[_]u8{0} ** 4); // roots_offset, patched below
+    try out.appendSlice(gpa, &.{ 0, 0, 0, 0 }); // roots_offset, patched below
     try appendVarintTo(&out, gpa, @intCast(pool_entries.len));
     try appendVarintTo(&out, gpa, @intCast(pool_body.items.len));
     try out.appendSlice(gpa, pool_body.items);
@@ -4078,24 +4078,24 @@ fn handWire(gpa: Allocator, flags: u8, pool_entries: []const []const u8, root_co
 }
 
 fn wireNodeFormBare(gpa: Allocator, out: *std.ArrayList(u8), head_idx: u32, child_count: u32, children: []const u8) !void {
-    try out.append(gpa, @intFromEnum(binfmt.Tag.form_bare));
+    try out.append(gpa, @backingInt(binfmt.Tag.form_bare));
     try appendVarintTo(out, gpa, head_idx);
     try appendVarintTo(out, gpa, child_count);
     try out.appendSlice(gpa, children);
 }
 
 fn wireNodeSymbol(gpa: Allocator, out: *std.ArrayList(u8), pool_idx: u32) !void {
-    try out.append(gpa, @intFromEnum(binfmt.Tag.symbol));
+    try out.append(gpa, @backingInt(binfmt.Tag.symbol));
     try appendVarintTo(out, gpa, pool_idx);
 }
 
 fn wireNodeI64(gpa: Allocator, out: *std.ArrayList(u8), v: i64) !void {
-    try out.append(gpa, @intFromEnum(binfmt.Tag.number_i64));
+    try out.append(gpa, @backingInt(binfmt.Tag.number_i64));
     try out.appendSlice(gpa, &std.mem.toBytes(v));
 }
 
 fn wireChildPositional(gpa: Allocator, out: *std.ArrayList(u8), node: []const u8) !void {
-    try out.append(gpa, @intFromEnum(binfmt.ChildTag.positional));
+    try out.append(gpa, @backingInt(binfmt.ChildTag.positional));
     try out.appendSlice(gpa, node);
 }
 
@@ -4169,8 +4169,8 @@ test "binary eval entries: a truncated leaf span (head span cut at buffer end) i
     defer roots.deinit(gpa);
     var outer_children: std.ArrayList(u8) = .empty;
     defer outer_children.deinit(gpa);
-    try outer_children.append(gpa, @intFromEnum(binfmt.ChildTag.positional));
-    try outer_children.append(gpa, @intFromEnum(binfmt.Tag.form_bare));
+    try outer_children.append(gpa, @backingInt(binfmt.ChildTag.positional));
+    try outer_children.append(gpa, @backingInt(binfmt.Tag.form_bare));
     try outer_children.appendSlice(gpa, &.{ 0x10, 0x00, 0x00 }); // span: only 3 of 8 bytes
     try wireNodeFormBare(gpa, &roots, 0, 1, outer_children.items);
     const bytes = try handWire(gpa, binfmt.Flag.with_head_spans, &.{"pure"}, 1, roots.items);
@@ -4236,7 +4236,7 @@ test "binary eval entries: a legal-nesting eval-depth bomb degrades to the tree 
     i = 0;
     while (i < depth) : (i += 1) try src.appendSlice(gpa, ")");
     try src.appendSlice(gpa, ")");
-    const src_z = try gpa.dupeZ(u8, src.items);
+    const src_z = try gpa.dupeSentinel(u8, src.items, 0);
     defer gpa.free(src_z);
     var tree = try Parser.parse(gpa, src_z);
     defer tree.deinit();
@@ -5572,7 +5572,7 @@ test "prepared: Result slices are self-contained — valid after bytes+prepared+
     const Parser = @import("Parser.zig");
     const Binary = @import("Binary.zig");
     const result_gpa = testing.allocator; // leaks here fail the test automatically
-    var dbg: std.heap.DebugAllocator(.{}) = .init;
+    var dbg: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
     // MEDIUM-1 (D4 acceptance review): the io-side leak check must run on
     // ERROR paths too, not only at the bottom of a fully successful run.
     // This errdefer is declared BEFORE any io owner acquires anything, so
@@ -5585,7 +5585,7 @@ test "prepared: Result slices are self-contained — valid after bytes+prepared+
     // already the test's outcome).
     var dbg_released = false;
     errdefer if (!dbg_released) {
-        if (dbg.deinit() != .ok) std.debug.print("T-LIFETIME: io DebugAllocator leaked on the error path\n", .{});
+        if (dbg.deinit() != 0) std.debug.print("T-LIFETIME: io SafeAllocator leaked on the error path\n", .{});
     };
     var poison: PoisonAllocator = .{ .child = dbg.allocator() };
     const io_gpa = poison.allocator();
@@ -5596,7 +5596,7 @@ test "prepared: Result slices are self-contained — valid after bytes+prepared+
         // the code): EVERY acquired object carries an errdefer — including
         // the query's own `r`, registered the moment it exists — so a failed
         // pin unwinds r → p → bytes → tree (LIFO: dependents first), and
-        // only then the io DebugAllocator check above runs. `decoded` needs
+        // only then the io SafeAllocator check above runs. `decoded` needs
         // none — `fromTree` consumes it on the success AND error paths. On
         // the success path the explicit teardowns below run and the block
         // exits normally: errdefers do not fire on a normal block exit, so
@@ -5657,7 +5657,7 @@ test "prepared: Result slices are self-contained — valid after bytes+prepared+
     // The poison frees really executed (tree + bytes + prepared all released).
     try testing.expect(poison.poisoned_frees > 0);
     dbg_released = true; // the explicit check below owns the io teardown now
-    try testing.expectEqual(.ok, dbg.deinit()); // io side leak-free (success path)
+    try testing.expectEqual(@as(usize, 0), dbg.deinit()); // io side leak-free (success path)
 }
 
 // ---- T-SWEEP: OOM sweeps — alloc AND resize channels, prepare AND query legs (D4) ----
@@ -5686,7 +5686,7 @@ const SweepCounts = struct {
     nonoom: usize = 0, // non-OOM error with an induced alloc failure
     clean: usize = 0, // success with no induced alloc failure
     mismatched: usize = 0, // HIGH-1: success whose outcome ≠ the fixed oracle
-    leaked_rows: usize = 0, // the row's DebugAllocator reported a leak at deinit
+    leaked_rows: usize = 0, // the row's SafeAllocator reported a leak at deinit
 };
 
 test "prepared: OOM sweeps — alloc+resize channels, prepare+query legs, loud on the unknown" {
@@ -5711,7 +5711,7 @@ test "prepared: OOM sweeps — alloc+resize channels, prepare+query legs, loud o
     defer p.deinit();
 
     // ---- clean counts, measured not derived (each on a fresh pair) -------
-    var dbg_c: std.heap.DebugAllocator(.{}) = .init;
+    var dbg_c: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
     var fa_c = std.testing.FailingAllocator.init(dbg_c.allocator(), .{});
     {
         const dec = try Binary.fromBinary(fa_c.allocator(), bytes.data, .{});
@@ -5720,12 +5720,14 @@ test "prepared: OOM sweeps — alloc+resize channels, prepare+query legs, loud o
     }
     const n_prep_allocs = fa_c.allocations;
     const n_prep_resizes = fa_c.resize_index;
-    try testing.expectEqual(.ok, dbg_c.deinit());
+    try testing.expectEqual(@as(usize, 0), dbg_c.deinit());
     // observed on pinned std 0.16.0 / 2026-10-21 — a deliberate change re-pins deliberately
-    try testing.expectEqual(@as(usize, 11), n_prep_allocs);
-    try testing.expectEqual(@as(usize, 0), n_prep_resizes);
+    // observed on pinned std 0.17.1 / 2026-12-21 (0.16.0: 11 allocs, 0 resizes;
+    // SafeAllocator remaps during prepare) — a deliberate change re-pins deliberately
+    try testing.expectEqual(@as(usize, 8), n_prep_allocs);
+    try testing.expectEqual(@as(usize, 8), n_prep_resizes);
 
-    var dbg_p: std.heap.DebugAllocator(.{}) = .init;
+    var dbg_p: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
     var fa_p = std.testing.FailingAllocator.init(dbg_p.allocator(), .{});
     {
         var rp = try queryPreparedBinaryWithEnv(fa_p.allocator(), &p, patternSchema(), window, 0, &env);
@@ -5733,9 +5735,9 @@ test "prepared: OOM sweeps — alloc+resize channels, prepare+query legs, loud o
     }
     const p_allocs = fa_p.allocations;
     const p_resizes = fa_p.resize_index;
-    try testing.expectEqual(.ok, dbg_p.deinit());
+    try testing.expectEqual(@as(usize, 0), dbg_p.deinit());
 
-    var dbg_t: std.heap.DebugAllocator(.{}) = .init;
+    var dbg_t: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
     var fa_t = std.testing.FailingAllocator.init(dbg_t.allocator(), .{});
     {
         var rt = try queryTreeWithEnv(fa_t.allocator(), &tree, tree.root[0], patternSchema(), window, 0, &env);
@@ -5743,14 +5745,16 @@ test "prepared: OOM sweeps — alloc+resize channels, prepare+query legs, loud o
     }
     const t_allocs = fa_t.allocations;
     const t_resizes = fa_t.resize_index;
-    try testing.expectEqual(.ok, dbg_t.deinit());
+    try testing.expectEqual(@as(usize, 0), dbg_t.deinit());
 
     // the identity claim's count axis: both arms must agree exactly
     try testing.expectEqual(t_allocs, p_allocs);
     try testing.expectEqual(t_resizes, p_resizes);
     // observed on pinned std 0.16.0 / 2026-10-21 — a deliberate change re-pins deliberately
+    // observed on pinned std 0.17.1 / 2026-12-21 (0.16.0: 24 / 3) — a deliberate
+    // change re-pins deliberately
     try testing.expectEqual(@as(usize, 24), p_allocs);
-    try testing.expectEqual(@as(usize, 3), p_resizes);
+    try testing.expectEqual(@as(usize, 5), p_resizes);
 
     // ---- fixed outcome oracle (D4 review HIGH-1) --------------------------
     // Every successful sweep row below — a clean bound row or a
@@ -5758,7 +5762,7 @@ test "prepared: OOM sweeps — alloc+resize channels, prepare+query legs, loud o
     // It is computed ONCE, on the testing.allocator (`gpa`), from the
     // ORIGINAL parsed tree (the decoded wire form was consumed by
     // `fromTree`; no re-substitute is decoded), strictly OUTSIDE every
-    // metered row: no FailingAllocator/DebugAllocator count or pin measured
+    // metered row: no FailingAllocator/SafeAllocator count or pin measured
     // above is perturbed, and the oracle outlives all sweeps.
     var oracle = try queryTreeWithEnv(gpa, &tree, tree.root[0], patternSchema(), window, 0, &env);
     defer oracle.deinit();
@@ -5769,7 +5773,7 @@ test "prepared: OOM sweeps — alloc+resize channels, prepare+query legs, loud o
         var loud_err: ?anyerror = null; // an error with NO induced failure — surfaced after the row's teardown
         var fi: usize = 0;
         while (fi <= n_prep_allocs + 1) : (fi += 1) {
-            var dbg: std.heap.DebugAllocator(.{}) = .init;
+            var dbg: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
             var fa = std.testing.FailingAllocator.init(dbg.allocator(), .{ .fail_index = fi });
             if (Binary.fromBinary(fa.allocator(), bytes.data, .{})) |dec| {
                 var pc = try PreparedBinary.fromTree(dec);
@@ -5785,7 +5789,7 @@ test "prepared: OOM sweeps — alloc+resize channels, prepare+query legs, loud o
                     c.nonoom += 1;
                 }
             }
-            if (dbg.deinit() != .ok) c.leaked_rows += 1;
+            if (dbg.deinit() != 0) c.leaked_rows += 1;
             if (loud_err) |e| return e; // every diagnostic allocator released first
         }
         try testing.expectEqual(@as(usize, 0), c.swallowed); // an induced OOM may never be swallowed
@@ -5795,20 +5799,23 @@ test "prepared: OOM sweeps — alloc+resize channels, prepare+query legs, loud o
         try testing.expectEqual(@as(usize, 0), c.leaked_rows); // error paths clean every acquired object
     }
 
-    // ---- prepare leg: resize channel (observed 0 attempts → arm unexercised)
-    // There is no resize to refuse on this leg (measured 0 above), so the
-    // refusal arm is explicitly UNEXERCISED here, not failure-tested: the two
-    // bound rows must run clean with an armed but never-fired resize channel.
+    // ---- prepare leg: resize channel (8 requests on 0.17.1; 0 on 0.16)
+    // Every remap-class request still happens under an armed refusal; each
+    // refusal must be absorbed by std's allocate-copy-free fallback (the
+    // alloc channel is unarmed here), leaving the row clean and leak-free.
     {
         var ri: usize = 0;
         while (ri <= n_prep_resizes + 1) : (ri += 1) {
-            var dbg: std.heap.DebugAllocator(.{}) = .init;
+            var dbg: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
             var fa = std.testing.FailingAllocator.init(dbg.allocator(), .{ .resize_fail_index = ri });
             const dec = try Binary.fromBinary(fa.allocator(), bytes.data, .{});
             var pc = try PreparedBinary.fromTree(dec);
             pc.deinit();
-            try testing.expectEqual(@as(usize, 0), fa.resize_index); // never fired — there was nothing to refuse
-            try testing.expectEqual(.ok, dbg.deinit());
+            // The armed refusal must never break prepare: the row completes
+            // (the try chain above) and every acquired object is released.
+            // fa.resize_index counts successes only, so its exact value under
+            // an armed refusal is allocator-internal and not pinned here.
+            try testing.expectEqual(@as(usize, 0), dbg.deinit());
         }
     }
 
@@ -5818,7 +5825,7 @@ test "prepared: OOM sweeps — alloc+resize channels, prepare+query legs, loud o
         var loud_err: ?anyerror = null; // an error with NO induced failure — surfaced after the row's teardown
         var fi: usize = 0;
         while (fi <= p_allocs + 1) : (fi += 1) {
-            var dbg: std.heap.DebugAllocator(.{}) = .init;
+            var dbg: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
             var fa = std.testing.FailingAllocator.init(dbg.allocator(), .{ .fail_index = fi });
             if (queryPreparedBinaryWithEnv(fa.allocator(), &p, patternSchema(), window, 0, &env)) |res| {
                 var r = res;
@@ -5839,7 +5846,7 @@ test "prepared: OOM sweeps — alloc+resize channels, prepare+query legs, loud o
                     c.nonoom += 1;
                 }
             }
-            if (dbg.deinit() != .ok) c.leaked_rows += 1;
+            if (dbg.deinit() != 0) c.leaked_rows += 1;
             if (loud_err) |e| return e; // every diagnostic allocator released first
         }
         try testing.expectEqual(@as(usize, 0), c.swallowed);
@@ -5863,7 +5870,7 @@ test "prepared: OOM sweeps — alloc+resize channels, prepare+query legs, loud o
     // `uninduced` and trips on its own; it can no longer pass because other
     // rows fired. Unknown errors are loud regardless of firing. Every
     // classification is surfaced only after the row's Result and
-    // DebugAllocator have been released — no assertion propagates before its
+    // SafeAllocator have been released — no assertion propagates before its
     // diagnostic allocator is torn down.
     {
         var fired: usize = 0;
@@ -5876,7 +5883,7 @@ test "prepared: OOM sweeps — alloc+resize channels, prepare+query legs, loud o
         var leaked_rows: usize = 0;
         var ri: usize = 0;
         while (ri <= p_resizes + 1) : (ri += 1) {
-            var dbg: std.heap.DebugAllocator(.{}) = .init;
+            var dbg: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
             var fa = std.testing.FailingAllocator.init(dbg.allocator(), .{ .resize_fail_index = ri });
             var oom_here = false;
             if (queryPreparedBinaryWithEnv(fa.allocator(), &p, patternSchema(), window, 0, &env)) |res| {
@@ -5909,7 +5916,7 @@ test "prepared: OOM sweeps — alloc+resize channels, prepare+query legs, loud o
                     std.debug.print("prepared resize row ri={d}: OutOfMemory with NO induced refusal in this row (resize_index={d}, observed={d})\n", .{ ri, fa.resize_index, p_resizes });
                 }
             }
-            if (dbg.deinit() != .ok) leaked_rows += 1;
+            if (dbg.deinit() != 0) leaked_rows += 1;
         }
         // Per-row implications, aggregated — every counter bites (MEDIUM-2):
         try testing.expectEqual(@as(usize, 0), uninduced); // OOM only where the refusal actually fired
@@ -5927,7 +5934,7 @@ test "prepared: OOM sweeps — alloc+resize channels, prepare+query legs, loud o
         var loud_err: ?anyerror = null; // an error with NO induced failure — surfaced after the row's teardown
         var fi: usize = 0;
         while (fi <= t_allocs + 1) : (fi += 1) {
-            var dbg: std.heap.DebugAllocator(.{}) = .init;
+            var dbg: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
             var fa = std.testing.FailingAllocator.init(dbg.allocator(), .{ .fail_index = fi });
             if (queryTreeWithEnv(fa.allocator(), &tree, tree.root[0], patternSchema(), window, 0, &env)) |res| {
                 var r = res;
@@ -5948,7 +5955,7 @@ test "prepared: OOM sweeps — alloc+resize channels, prepare+query legs, loud o
                     c.nonoom += 1;
                 }
             }
-            if (dbg.deinit() != .ok) c.leaked_rows += 1;
+            if (dbg.deinit() != 0) c.leaked_rows += 1;
             if (loud_err) |e| return e; // every diagnostic allocator released first
         }
         try testing.expectEqual(@as(usize, 0), c.swallowed);
@@ -5975,7 +5982,7 @@ test "prepared: OOM sweeps — alloc+resize channels, prepare+query legs, loud o
         var leaked_rows: usize = 0;
         var ri: usize = 0;
         while (ri <= t_resizes + 1) : (ri += 1) {
-            var dbg: std.heap.DebugAllocator(.{}) = .init;
+            var dbg: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
             var fa = std.testing.FailingAllocator.init(dbg.allocator(), .{ .resize_fail_index = ri });
             var oom_here = false;
             if (queryTreeWithEnv(fa.allocator(), &tree, tree.root[0], patternSchema(), window, 0, &env)) |res| {
@@ -6008,7 +6015,7 @@ test "prepared: OOM sweeps — alloc+resize channels, prepare+query legs, loud o
                     std.debug.print("tree resize row ri={d}: OutOfMemory with NO induced refusal in this row (resize_index={d}, observed={d})\n", .{ ri, fa.resize_index, t_resizes });
                 }
             }
-            if (dbg.deinit() != .ok) leaked_rows += 1;
+            if (dbg.deinit() != 0) leaked_rows += 1;
         }
         try testing.expectEqual(@as(usize, 0), uninduced);
         try testing.expectEqual(@as(usize, 0), unknown);
@@ -6135,8 +6142,8 @@ test "prepared: ordered child-request sequence ≡ tree query's sequence (identi
     var p = try PreparedBinary.fromTree(decoded);
     defer p.deinit();
 
-    var dbg_rec_p: std.heap.DebugAllocator(.{}) = .init;
-    var dbg_rec_t: std.heap.DebugAllocator(.{}) = .init;
+    var dbg_rec_p: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
+    var dbg_rec_t: std.heap.SafeAllocator = .init(std.heap.page_allocator, .{});
     var rec_p = try RecordingAllocator.init(dbg_rec_p.allocator(), gpa);
     defer rec_p.deinit();
     var rec_t = try RecordingAllocator.init(dbg_rec_t.allocator(), gpa);
@@ -6144,7 +6151,7 @@ test "prepared: ordered child-request sequence ≡ tree query's sequence (identi
 
     // both arms through the actual production entries, original parsed tree
     // vs prepared tree, each over its own fresh recording child whose child
-    // is the same allocator family the sweeps meter (DebugAllocator — its
+    // is the same allocator family the sweeps meter (SafeAllocator — its
     // remap refusals and std's allocate-copy-free fallbacks are part of the
     // observed sequence; a remap-always-succeeds child would hide them)
     var rp = try queryPreparedBinaryWithEnv(rec_p.allocator(), &p, patternSchema(), window, 0, &env);
@@ -6154,26 +6161,26 @@ test "prepared: ordered child-request sequence ≡ tree query's sequence (identi
     rt.deinit();
 
     // both metered children leak-free across the traced queries
-    try testing.expectEqual(.ok, dbg_rec_p.deinit());
-    try testing.expectEqual(.ok, dbg_rec_t.deinit());
+    try testing.expectEqual(@as(usize, 0), dbg_rec_p.deinit());
+    try testing.expectEqual(@as(usize, 0), dbg_rec_t.deinit());
 
     // both traces fit the frozen capacity (the recorder never grew mid-query)
     try testing.expect(rec_p.n <= trace_capacity);
     try testing.expect(rec_t.n <= trace_capacity);
 
-    // trip-wire pin: observed on pinned std 0.16.0 / 2026-10-21 (env3, dense
-    // expr, one cycle, DebugAllocator child) — a deliberate change re-pins
-    // deliberately
-    try testing.expectEqual(@as(usize, 54), rec_p.n);
-    try testing.expectEqual(@as(usize, 54), rec_t.n);
+    // trip-wire pin: observed on pinned std 0.17.1 / 2026-12-21 (env3, dense
+    // expr, one cycle, SafeAllocator child; 0.16.0 measured 54) — a deliberate
+    // change re-pins deliberately
+    try testing.expectEqual(@as(usize, 56), rec_p.n);
+    try testing.expectEqual(@as(usize, 56), rec_t.n);
 
-    // per-op coherence inside each trace: 24 alloc requests and 6
-    // resize-class requests (observed 2026-10-21). The 6 vs the sweep's
-    // pinned 3 is not a contradiction: FailingAllocator.resize_index counts
-    // successful resize/remaps only, while the trace counts REQUESTS — 3
-    // remaps were refused by the DebugAllocator child and std's ArrayList
-    // growth answered each refusal with allocate-copy-free (the extra alloc
-    // requests are inside the 24).
+    // per-op coherence inside each trace: 24 alloc requests and 8
+    // resize-class requests (observed on 0.17.1 / 2026-12-21; 0.16.0 measured
+    // 24 / 6). The 8 vs the sweep's pinned 5 is not a contradiction:
+    // FailingAllocator.resize_index counts successful resize/remaps only,
+    // while the trace counts REQUESTS — remaps refused by the SafeAllocator
+    // child are answered by std's ArrayList growth with allocate-copy-free
+    // (the extra alloc requests are inside the 24).
     for ([2]*const RecordingAllocator{ &rec_p, &rec_t }) |rec| {
         var n_alloc: usize = 0;
         var n_resize_class: usize = 0;
@@ -6183,14 +6190,14 @@ test "prepared: ordered child-request sequence ≡ tree query's sequence (identi
             .free => {},
         };
         try testing.expectEqual(@as(usize, 24), n_alloc);
-        try testing.expectEqual(@as(usize, 6), n_resize_class);
+        try testing.expectEqual(@as(usize, 8), n_resize_class);
     }
 
     // THE identity claim, element-wise: every row must match in op, len,
     // old_len, alignment, and outcome — not just the count.
     for (rec_p.rows[0..rec_p.n], rec_t.rows[0..rec_t.n], 0..) |a, b, i| {
         if (a.op != b.op or a.len != b.len or a.old_len != b.old_len or a.alignment != b.alignment or a.ok != b.ok) {
-            std.debug.print("trace row {d} MISMATCH: prepared={{ {s} len={d} old={d} align={d} ok={} }} tree={{ {s} len={d} old={d} align={d} ok={} }}\n", .{ i, @tagName(a.op), a.len, a.old_len, @intFromEnum(a.alignment), a.ok, @tagName(b.op), b.len, b.old_len, @intFromEnum(b.alignment), b.ok });
+            std.debug.print("trace row {d} MISMATCH: prepared={{ {s} len={d} old={d} align={d} ok={} }} tree={{ {s} len={d} old={d} align={d} ok={} }}\n", .{ i, @tagName(a.op), a.len, a.old_len, @backingInt(a.alignment), a.ok, @tagName(b.op), b.len, b.old_len, @backingInt(b.alignment), b.ok });
         }
         try testing.expect(a.op == b.op);
         try testing.expect(a.len == b.len);

@@ -587,7 +587,52 @@ form and its subtree, and a nested emitted form may narrow it further.
 Provenance is a separate question and keeps its separate answer:
 `source_form_idx` still names the container, because the container's hook
 is what authored the form. "Who emitted this" and "which bytes should a
-reader be shown" get one field each.
+reader be shown" get one field each. At field grain the same split rides
+`EmittedKvpair.origin` and `LoweringProvenance.Entry.fields`: the origin
+list says which authored fields produced a generated value, and the first
+authored contributor's span overrides the kvpair's stamped span.
+
+#### Field origins on emitted kvpairs
+
+A form's own span and hook answer at form grain. A generated *field* may
+carry its own origins: `EmittedKvpair.origin: []const FieldOrigin` is a
+slice of contributors in hook-declared order, empty by default. Each
+`FieldOrigin` is one of:
+
+- `.authored { span, key? }` — the authored bytes this contributor read.
+  `span` indexes **this layer's input tree** (the tree the pass ran over:
+  layer 0's author tree at the first hop, the previous layer's emitted
+  tree after it — never an earlier layer's), the same one-layer pairing
+  discipline `LoweringProvenance.Entry.source_form_idx` requires; `key`
+  optionally names the input key or positional the bytes came from.
+- `.synthetic` — the value has no authored bytes behind it. This is
+  distinct from "origin unknown": an empty `origin` list is **no claim**,
+  while `.synthetic` is an explicit assertion that the hook computed the
+  value.
+
+Authored and synthetic are mutually exclusive per contributor because
+`FieldOrigin` is a union, and contributor order is preserved exactly as
+the hook wrote it. The first `.authored` contributor's span overrides the
+span stamped on the kvpair — key span, kvpair span, and the value
+subtree — the `EmittedForm.source_span` mechanism at field grain; a
+synthetic-only (or empty) list keeps the form span. An authored span
+answers only against the tree its own layer ran over, so pair it with the
+`Hop` (`HostResult.provenanceChain`) that carries that layer's source
+tree, never with the document's authored tree past layer 0.
+
+The origins surface on the same one-hop provenance table as form
+provenance: `LoweringProvenance.lookup(lowered_form_idx)` returns the
+`Entry` with a `fields: []const FieldEntry` slice holding one
+`FieldEntry { key, origins }` per emitted kvpair that carried origins, in
+emitted form order — one lookup per `(form, key)`, no second table to
+keep in step. A hook that emits no origins leaves `fields` empty (nothing
+is invented), an absent key has no entry, and the table deep-copies keys
+and authored key strings into the lowered tree's arena alongside
+`hook_id`. Nested emitted forms stay form-level — an `EmittedValue.form`
+inside a kvpair value rides the containing top-level entry — the same
+one-entry-per-top-level-emitted-form boundary `LoweringProvenance` has
+always had. Leaving `origin` at its empty default keeps every existing
+hook byte-for-byte unchanged.
 
 ### Reading a form the hook does not own
 

@@ -107,7 +107,7 @@ const text = try sjon.print(gpa, tree, .{ .mode = .canonical });
 defer text.deinit();
 ```
 
-**Reader (pure TypeScript)** — install `npm install @sjon-lang/read@1.8.0`.
+**Reader (pure TypeScript)** — install `npm install @sjon-lang/read@1.9.0`.
 Synchronous, zero runtime dependencies, no WASM. `read` is the strict entry
 (throws `ReadError` when an `err`-severity diagnostic fires); `readResult` is
 total and returns the recovered forest plus diagnostics for editors. Every
@@ -124,8 +124,8 @@ const { roots, diagnostics } = readResult("(a :k ["); // partial, never throws
 See [hosts/read/README.md](hosts/read/README.md) for the tree shape, the
 `fields` view, and the engine oracle's three named exclusions.
 
-**Node / Web (WASM)** — install `npm install @sjon-lang/web@1.8.0`.
-Build matching artifacts from the 1.8.0 source with Zig 0.16 (`zig build
+**Node / Web (WASM)** — install `npm install @sjon-lang/web@1.9.0`.
+Build matching artifacts from the 1.9.0 source with Zig 0.17.1 (`zig build
 wasm-all`); the npm package does not bundle WASM. From the source root:
 
 ```js
@@ -140,7 +140,7 @@ const result = reader.validateBinary(binary);
 See [`examples/quickstart-web.mjs`](examples/quickstart-web.mjs) and
 [hosts/web/README.md](hosts/web/README.md).
 
-**Rust** — `cargo add sjon-host@1.8.0`; wraps the matching external
+**Rust** — `cargo add sjon-host@1.9.0`; wraps the matching external
 `sjon.wasm` via `wasmtime` (the crate does not bundle it):
 
 ```rust
@@ -180,7 +180,7 @@ zig build wasm-all  # both WASM artifacts
 zig build lsp       # native sjon-lsp
 ```
 
-Requires Zig 0.16.x.
+Requires Zig 0.17.1 or newer.
 
 ## Versioning & releases
 

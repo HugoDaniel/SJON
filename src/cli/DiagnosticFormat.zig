@@ -201,61 +201,117 @@ pub fn formatJson(
     try w.objectField("diagnostics");
     try w.beginArray();
     for (diags) |d| {
-        try w.beginObject();
-        try w.objectField("phase");
-        try w.write(@tagName(d.phase));
-        try w.objectField("code");
-        try w.write(@tagName(d.code));
-        try w.objectField("severity");
-        try w.write(severityWord(d.severity));
-        try w.objectField("message");
-        try w.write(d.message);
-        try w.objectField("span");
-        try writeSpanJson(&w, source, d.span);
-        try w.objectField("path");
-        try w.beginArray();
-        for (d.path) |seg| try w.write(seg);
-        try w.endArray();
-        try w.objectField("declaration_span");
-        if (d.declaration_span) |ds| {
-            try writeSpanJson(&w, source, ds);
-        } else {
-            try w.write(null);
-        }
-        try w.objectField("docs");
-        try w.write(Explanations.codeHref(d.code));
-        // Code-specific hints only, omitted when none apply — the docs
-        // link above is structural, so the URL help footer the rich
-        // renderer prints would be pure duplication here.
-        const inner = d.inner();
-        const hints = try Hints.registered(.{
-            .arena = arena,
-            .diagnostic = &inner,
-            .schema = schema,
-            .known_plugin_names = known_plugin_names,
-        });
-        if (hints.len > 0) {
-            try w.objectField("hints");
-            try w.beginArray();
-            for (hints) |h| {
-                try w.beginObject();
-                try w.objectField("kind");
-                try w.write(@tagName(h.kind));
-                try w.objectField("text");
-                try w.write(h.body);
-                if (h.replacement) |r| {
-                    try w.objectField("replacement");
-                    try w.write(r);
-                }
-                try w.endObject();
-            }
-            try w.endArray();
-        }
-        try w.endObject();
+        try writeDiagnosticJson(&w, arena, source, d, schema, known_plugin_names);
     }
     try w.endArray();
     try w.endObject();
     try out.writeByte('\n');
+}
+
+/// Inspect JSON formatter — the same envelope as `formatJson` (`file`,
+/// `project_file`, and `diagnostics` through `writeDiagnosticJson`) plus
+/// one trailing `identities` field. The array bytes come from
+/// `Host.appendIdentityRowsJson`, the same serializer the wasm envelope
+/// uses, so the identities half cannot drift from the wasm host while
+/// the diagnostics half stays byte-identical with `formatJson`.
+pub fn formatInspectJson(
+    out: *Writer,
+    arena: Allocator,
+    file_label: []const u8,
+    project_file: ?[]const u8,
+    source: []const u8,
+    diags: []const Host.HostDiagnostic,
+    schema: ?*const Schema.Schema,
+    known_plugin_names: ?[]const []const u8,
+    identities: []const Host.IdentityRow,
+) Error!void {
+    var w: std.json.Stringify = .{
+        .writer = out,
+        .options = .{ .whitespace = .indent_2 },
+    };
+    try w.beginObject();
+    try w.objectField("file");
+    try w.write(file_label);
+    try w.objectField("project_file");
+    if (project_file) |p| try w.write(p) else try w.write(null);
+    try w.objectField("diagnostics");
+    try w.beginArray();
+    for (diags) |d| {
+        try writeDiagnosticJson(&w, arena, source, d, schema, known_plugin_names);
+    }
+    try w.endArray();
+    try w.objectField("identities");
+    var row_buf: std.ArrayList(u8) = .empty;
+    try Host.appendIdentityRowsJson(&row_buf, arena, identities);
+    try w.beginWriteRaw();
+    try out.writeAll(row_buf.items);
+    w.endWriteRaw();
+    try w.endObject();
+    try out.writeByte('\n');
+}
+
+/// One diagnostic object as `formatJson`'s envelope spells it. Shared
+/// with `formatInspectJson` so the diagnostics half of the two envelopes
+/// stays byte-identical.
+fn writeDiagnosticJson(
+    w: *std.json.Stringify,
+    arena: Allocator,
+    source: []const u8,
+    d: Host.HostDiagnostic,
+    schema: ?*const Schema.Schema,
+    known_plugin_names: ?[]const []const u8,
+) Error!void {
+    try w.beginObject();
+    try w.objectField("phase");
+    try w.write(@tagName(d.phase));
+    try w.objectField("code");
+    try w.write(@tagName(d.code));
+    try w.objectField("severity");
+    try w.write(severityWord(d.severity));
+    try w.objectField("message");
+    try w.write(d.message);
+    try w.objectField("span");
+    try writeSpanJson(w, source, d.span);
+    try w.objectField("path");
+    try w.beginArray();
+    for (d.path) |seg| try w.write(seg);
+    try w.endArray();
+    try w.objectField("declaration_span");
+    if (d.declaration_span) |ds| {
+        try writeSpanJson(w, source, ds);
+    } else {
+        try w.write(null);
+    }
+    try w.objectField("docs");
+    try w.write(Explanations.codeHref(d.code));
+    // Code-specific hints only, omitted when none apply — the docs
+    // link above is structural, so the URL help footer the rich
+    // renderer prints would be pure duplication here.
+    const inner = d.inner();
+    const hints = try Hints.registered(.{
+        .arena = arena,
+        .diagnostic = &inner,
+        .schema = schema,
+        .known_plugin_names = known_plugin_names,
+    });
+    if (hints.len > 0) {
+        try w.objectField("hints");
+        try w.beginArray();
+        for (hints) |h| {
+            try w.beginObject();
+            try w.objectField("kind");
+            try w.write(@tagName(h.kind));
+            try w.objectField("text");
+            try w.write(h.body);
+            if (h.replacement) |r| {
+                try w.objectField("replacement");
+                try w.write(r);
+            }
+            try w.endObject();
+        }
+        try w.endArray();
+    }
+    try w.endObject();
 }
 
 fn writeSpanJson(w: *std.json.Stringify, source: []const u8, span: Ast.Span) Writer.Error!void {

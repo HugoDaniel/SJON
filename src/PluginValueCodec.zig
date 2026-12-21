@@ -96,7 +96,7 @@ fn encodeValueDepth(
     if (depth >= MAX_VALUE_DEPTH) return error.DepthExceeded;
     switch (value) {
         .number => |n| {
-            try buf.append(a, @intFromEnum(Tag.number));
+            try buf.append(a, @backingInt(Tag.number));
             const bits: u64 = @bitCast(n);
             var b: [8]u8 = undefined;
             std.mem.writeInt(u64, &b, bits, .little);
@@ -107,28 +107,28 @@ fn encodeValueDepth(
         // beyond 2^53 — matches the arithmetic-collapse contract used
         // by `expectNumber` / `applySum`.
         .integer_i64 => |n| {
-            try buf.append(a, @intFromEnum(Tag.number));
+            try buf.append(a, @backingInt(Tag.number));
             const bits: u64 = @bitCast(@as(f64, @floatFromInt(n)));
             var b: [8]u8 = undefined;
             std.mem.writeInt(u64, &b, bits, .little);
             try buf.appendSlice(a, &b);
         },
         .integer_u64 => |n| {
-            try buf.append(a, @intFromEnum(Tag.number));
+            try buf.append(a, @backingInt(Tag.number));
             const bits: u64 = @bitCast(@as(f64, @floatFromInt(n)));
             var b: [8]u8 = undefined;
             std.mem.writeInt(u64, &b, bits, .little);
             try buf.appendSlice(a, &b);
         },
         .boolean => |x| {
-            try buf.append(a, @intFromEnum(Tag.boolean));
+            try buf.append(a, @backingInt(Tag.boolean));
             try buf.append(a, if (x) 1 else 0);
         },
         .nil => {
-            try buf.append(a, @intFromEnum(Tag.nil));
+            try buf.append(a, @backingInt(Tag.nil));
         },
         .date => |d| {
-            try buf.append(a, @intFromEnum(Tag.date));
+            try buf.append(a, @backingInt(Tag.date));
             const y_bits: u16 = @bitCast(d.year);
             try buf.append(a, @truncate(y_bits));
             try buf.append(a, @truncate(y_bits >> 8));
@@ -136,7 +136,7 @@ fn encodeValueDepth(
             try buf.append(a, d.day);
         },
         .time => |t| {
-            try buf.append(a, @intFromEnum(Tag.time));
+            try buf.append(a, @backingInt(Tag.time));
             try buf.append(a, t.hour);
             try buf.append(a, t.minute);
             try buf.append(a, t.second);
@@ -146,12 +146,12 @@ fn encodeValueDepth(
         .string => |s| try writeLenPrefixed(a, buf, .string, s),
         .keyword => |k| try writeLenPrefixed(a, buf, .keyword, k),
         .vector => |xs| {
-            try buf.append(a, @intFromEnum(Tag.vector));
+            try buf.append(a, @backingInt(Tag.vector));
             try writeU32(a, buf, @intCast(xs.len));
             for (xs) |xv| try encodeValueDepth(a, buf, xv, depth + 1);
         },
         .form => |f| {
-            try buf.append(a, @intFromEnum(Tag.form));
+            try buf.append(a, @backingInt(Tag.form));
             try writeU32(a, buf, @intCast(f.head.len));
             try buf.appendSlice(a, f.head);
             try writeU32(a, buf, @intCast(f.namespace.len));
@@ -223,7 +223,7 @@ fn writeLenPrefixed(
     tag: Tag,
     s: []const u8,
 ) Allocator.Error!void {
-    try buf.append(a, @intFromEnum(tag));
+    try buf.append(a, @backingInt(tag));
     try writeU32(a, buf, @intCast(s.len));
     try buf.appendSlice(a, s);
 }
@@ -304,14 +304,14 @@ fn decodeValueDepth(a: Allocator, cur: *Cursor, depth: u8) Error!Expr.Value {
     if (depth >= MAX_VALUE_DEPTH) return error.DepthExceeded;
     const t = try cur.readByte();
     return switch (t) {
-        @intFromEnum(Tag.number) => .{ .number = try cur.readF64() },
-        @intFromEnum(Tag.boolean) => blk: {
+        @backingInt(Tag.number) => .{ .number = try cur.readF64() },
+        @backingInt(Tag.boolean) => blk: {
             const b = try cur.readByte();
             if (b > 1) return error.InvalidBoolean;
             break :blk .{ .boolean = b == 1 };
         },
-        @intFromEnum(Tag.nil) => .nil,
-        @intFromEnum(Tag.date) => blk: {
+        @backingInt(Tag.nil) => .nil,
+        @backingInt(Tag.date) => blk: {
             const y_lo = try cur.readByte();
             const y_hi = try cur.readByte();
             const month = try cur.readByte();
@@ -321,7 +321,7 @@ fn decodeValueDepth(a: Allocator, cur: *Cursor, depth: u8) Error!Expr.Value {
             const d = Date.init(year, month, day) catch return error.InvalidTag;
             break :blk .{ .date = d };
         },
-        @intFromEnum(Tag.time) => blk: {
+        @backingInt(Tag.time) => blk: {
             const hour = try cur.readByte();
             const minute = try cur.readByte();
             const second = try cur.readByte();
@@ -331,17 +331,17 @@ fn decodeValueDepth(a: Allocator, cur: *Cursor, depth: u8) Error!Expr.Value {
             const time_val = Time.init(hour, minute, second, ms) catch return error.InvalidTag;
             break :blk .{ .time = time_val };
         },
-        @intFromEnum(Tag.string) => blk: {
+        @backingInt(Tag.string) => blk: {
             const n = try cur.readU32();
             const s = try cur.readBytes(n);
             break :blk .{ .string = try a.dupe(u8, s) };
         },
-        @intFromEnum(Tag.keyword) => blk: {
+        @backingInt(Tag.keyword) => blk: {
             const n = try cur.readU32();
             const s = try cur.readBytes(n);
             break :blk .{ .keyword = try a.dupe(u8, s) };
         },
-        @intFromEnum(Tag.vector) => blk: {
+        @backingInt(Tag.vector) => blk: {
             const n = try cur.readU32();
             // Every element costs at least its tag byte, so a count the
             // remaining bytes cannot carry is truncated — check before the
@@ -351,7 +351,7 @@ fn decodeValueDepth(a: Allocator, cur: *Cursor, depth: u8) Error!Expr.Value {
             for (0..n) |i| xs[i] = try decodeValueDepth(a, cur, depth + 1);
             break :blk .{ .vector = xs };
         },
-        @intFromEnum(Tag.form) => blk: {
+        @backingInt(Tag.form) => blk: {
             const head_len = try cur.readU32();
             const head = try cur.readBytes(head_len);
             const head_owned = try a.dupe(u8, head);
@@ -515,12 +515,12 @@ test "round-trip: string vs keyword keep distinct tags" {
     var buf: std.ArrayList(u8) = .empty;
     defer buf.deinit(testing.allocator);
     try encodeValue(testing.allocator, &buf, .{ .string = "ok" });
-    try testing.expectEqual(@intFromEnum(Tag.string), buf.items[0]);
+    try testing.expectEqual(@backingInt(Tag.string), buf.items[0]);
 
     var buf2: std.ArrayList(u8) = .empty;
     defer buf2.deinit(testing.allocator);
     try encodeValue(testing.allocator, &buf2, .{ .keyword = "ok" });
-    try testing.expectEqual(@intFromEnum(Tag.keyword), buf2.items[0]);
+    try testing.expectEqual(@backingInt(Tag.keyword), buf2.items[0]);
 }
 
 test "round-trip: keyword payload" {
@@ -588,7 +588,7 @@ test "decodeFrame: ok=1 splits header and payload" {
     const frame = try decodeFrame(bytes);
     try testing.expect(frame.ok);
     try testing.expectEqual(@as(usize, 1), frame.payload.len);
-    try testing.expectEqual(@intFromEnum(Tag.nil), frame.payload[0]);
+    try testing.expectEqual(@backingInt(Tag.nil), frame.payload[0]);
 }
 
 test "decodeFrame: ok=0 carries structured error" {
@@ -632,14 +632,14 @@ test "decoder: invalid tag rejected" {
 }
 
 test "decoder: invalid boolean byte rejected" {
-    const bytes = [_]u8{ @intFromEnum(Tag.boolean), 0x02 };
+    const bytes = [_]u8{ @backingInt(Tag.boolean), 0x02 };
     try testing.expectError(error.InvalidBoolean, decodeValue(testing.allocator, &bytes));
 }
 
 test "decoder: truncated string fails with UnexpectedEof" {
     // string tag + length=5 but only 2 bytes after.
     const bytes = [_]u8{
-        @intFromEnum(Tag.string),
+        @backingInt(Tag.string),
         0x05,
         0x00,
         0x00,
@@ -751,13 +751,13 @@ test "decoder: depth limit catches deeply-nested forms" {
     defer buf.deinit(testing.allocator);
     var i: usize = 0;
     while (i <= MAX_VALUE_DEPTH) : (i += 1) {
-        try buf.append(testing.allocator, @intFromEnum(Tag.form));
+        try buf.append(testing.allocator, @backingInt(Tag.form));
         try writeU32(testing.allocator, &buf, 1); // head_len
         try buf.append(testing.allocator, 'x');
         try writeU32(testing.allocator, &buf, 0); // ns_len
         try writeU32(testing.allocator, &buf, 1); // child_count = 1
     }
-    try buf.append(testing.allocator, @intFromEnum(Tag.nil));
+    try buf.append(testing.allocator, @backingInt(Tag.nil));
     // After the innermost nil, every outer form still needs its
     // (empty) kvpair count to be well-formed.
     var j: usize = 0;
@@ -808,11 +808,11 @@ test "decoder: depth limit catches deeply-nested vectors" {
     defer buf.deinit(testing.allocator);
     var i: usize = 0;
     while (i <= MAX_VALUE_DEPTH) : (i += 1) {
-        try buf.append(testing.allocator, @intFromEnum(Tag.vector));
+        try buf.append(testing.allocator, @backingInt(Tag.vector));
         try writeU32(testing.allocator, &buf, 1);
     }
     // Innermost: tag=nil so the byte stream is well-formed apart from depth.
-    try buf.append(testing.allocator, @intFromEnum(Tag.nil));
+    try buf.append(testing.allocator, @backingInt(Tag.nil));
     try testing.expectError(error.DepthExceeded, decodeValue(arena.allocator(), buf.items));
 }
 
@@ -836,7 +836,7 @@ test "decodeArgs: an argument count the bytes cannot carry fails before the allo
 
 test "decodeValue: a hostile vector count is UnexpectedEof before the allocation" {
     // vector tag, count 2^30, then nothing.
-    const bytes = [_]u8{ @intFromEnum(Tag.vector), 0, 0, 0, 0x40 };
+    const bytes = [_]u8{ @backingInt(Tag.vector), 0, 0, 0, 0x40 };
     var buf: [4096]u8 = undefined;
     var fba = std.heap.FixedBufferAllocator.init(&buf);
     var cur = Cursor{ .bytes = &bytes };

@@ -9,22 +9,24 @@
 //!   - `test` step running every in-source unit test (no separate tests/
 //!     directory — every src/*.zig discovers its own tests via root.zig).
 //!
-//! Requires Zig 0.16.x or newer.
+//! Requires Zig 0.17.1 or newer.
 
 const std = @import("std");
 const builtin = @import("builtin");
 
-// Pin the minimum Zig version at compile time. SJON uses 0.16-only APIs
-// (`std.testing.Smith`, `std.Io.Dir`, the new `std.heap.wasm_allocator`
-// surface) so an older toolchain would surface as confusing import errors;
-// fail with a single explicit message here instead.
+// Pin the minimum Zig version at compile time. `.minimum_zig_version` in
+// build.zig.zon is a declaration only — nothing in the build system
+// compares it with the running compiler — so the check lives here, where
+// an older toolchain stops with one explicit message instead of confusing
+// import errors (`zigup default 0.17.1`).
 comptime {
-    if (builtin.zig_version.major != 0 or builtin.zig_version.minor < 16) {
-        @compileError("sjon requires Zig 0.16.x or newer");
+    const minimum = std.SemanticVersion.parse("0.17.1") catch unreachable;
+    if (builtin.zig_version.order(minimum) == .lt) {
+        @panic("SJON's build.zig requires Zig 0.17.1 or newer");
     }
 }
 
-pub fn build(b: *std.Build) void {
+pub fn build(b: *std.Build) !void {
     const target = b.standardTargetOptions(.{});
     const optimize = b.standardOptimizeOption(.{});
 
@@ -99,7 +101,7 @@ pub fn build(b: *std.Build) void {
     // ---------------------------------------------------------------------
     // WASM build (editor consumption).
     //
-    // Built with `ReleaseSmall`; the dominant cost is the std lib
+    // Built with `-Doptimize=ReleaseSmall` (`.small`); the dominant cost is the std lib
     // (`std.json` generic Value, ArrayHashMap in `Printer.zig`'s length
     // pre-pass, `std.fmt` float helpers). The narrower `sjon-binary.wasm`
     // artifact below skips those imports for read-only consumers.
@@ -143,12 +145,12 @@ pub fn build(b: *std.Build) void {
     // The WASM target doesn't need lsp-kit (Handler.zig only imports `sjon`;
     // wasm.zig rolls its own JSON-RPC dispatcher) so it lives outside the
     // lsp_kit lazy-dependency block. Sibling native build is wired further
-    // down, gated by `if (b.lazyDependency("lsp_kit", ...))`.
+    // down, gated by the `b.dependencyLazy` call.
     // ---------------------------------------------------------------------
     const sjon_wasm_lsp_mod = b.addModule("sjon-wasm-lsp", .{
         .root_source_file = b.path("src/root.zig"),
         .target = wasm_target,
-        .optimize = .ReleaseSmall,
+        .optimize = .small,
         .link_libc = false,
         .imports = &.{
             .{ .name = "build_options", .module = lsp_build_options_mod },
@@ -160,13 +162,13 @@ pub fn build(b: *std.Build) void {
     const uri_wasm_mod = b.addModule("sjon-lsp-uri-wasm", .{
         .root_source_file = b.path("src/lsp/uri.zig"),
         .target = wasm_target,
-        .optimize = .ReleaseSmall,
+        .optimize = .small,
         .link_libc = false,
     });
     const handler_wasm_mod = b.addModule("sjon-lsp-handler-wasm", .{
         .root_source_file = b.path("src/lsp/Handler.zig"),
         .target = wasm_target,
-        .optimize = .ReleaseSmall,
+        .optimize = .small,
         .link_libc = false,
         .imports = &.{
             .{ .name = "sjon", .module = sjon_wasm_lsp_mod },
@@ -601,7 +603,7 @@ pub fn build(b: *std.Build) void {
     // ---------------------------------------------------------------------
     const llm_pack_verify = b.addSystemCommand(&.{ "node", "tools/llm_pack_verify.mjs" });
     llm_pack_verify.step.dependOn(&install_cli.step);
-    if (b.args) |fwd| llm_pack_verify.addArgs(fwd);
+    llm_pack_verify.addPassthruArgs();
     const llm_pack_step = b.step(
         "llm-pack-verify",
         "Verify examples/llm goldens, primer budget, and token table (pass -- --regen to overwrite)",
@@ -640,7 +642,7 @@ pub fn build(b: *std.Build) void {
     // bits are written once.
     //
     // `lsp_kit` is `.lazy = true` in build.zig.zon, which does not tie the
-    // fetch to the step asked for: the `b.lazyDependency` call below runs
+    // fetch to the step asked for: the `b.dependencyLazy` call below runs
     // on every `zig build`, so the first one on a machine downloads the
     // tarball whatever the step. Until then the call returns null, so skip
     // the wiring (Zig re-invokes build() after the fetch).
@@ -764,7 +766,12 @@ pub fn build(b: *std.Build) void {
         },
     });
 
-    if (b.lazyDependency("lsp_kit", .{ .target = target, .optimize = optimize })) |lsp_kit_dep| {
+    // 0.17's dependencyLazy returns an error union: on
+    // error.LazyDependencyNeeded the build system fetches lsp_kit and
+    // re-runs configuration, so the block below always sees a resolved
+    // dependency. The block keeps the old `if` body's scope.
+    const lsp_kit_dep = try b.dependencyLazy("lsp_kit", .{ .target = target, .optimize = optimize });
+    {
         const lsp_mod = lsp_kit_dep.module("lsp");
 
         // Handler is lsp-kit-free so the WASM target doesn't drag stdio
@@ -823,16 +830,31 @@ pub fn build(b: *std.Build) void {
         // step rather than a Zig test because the subject is the real
         // process boundary (`basic_server.run` + stdio), which an
         // in-process Zig test cannot exercise. No npm dependency.
-        const native_lsp_test = b.addSystemCommand(&.{ "node", "--test", "tools/lsp_native_tests.mjs" });
-        native_lsp_test.setEnvironmentVariable("SJON_LSP_SERVER", b.getInstallPath(.bin, "sjon-lsp"));
+        //
+        // 0.17: the install prefix is known only when steps run, so the
+        // installed binary path travels as a file argument (resolved at
+        // make time) and the wrapper exports it as SJON_LSP_SERVER for
+        // the Node process — setEnvironmentVariable needs a configure-time
+        // string, which the path no longer is.
+        const sjon_lsp_bin: std.Build.LazyPath = .{ .relative = .{ .base = .install_bin, .sub_path = "sjon-lsp" } };
+        const native_lsp_test = b.addSystemCommand(&.{
+            "sh",                                                                         "-c",
+            "export SJON_LSP_SERVER=\"$1\"\nexec node --test tools/lsp_native_tests.mjs", "sjon-lsp-path",
+        });
+        // make_absolute: the harness spawns the server by path and refuses
+        // a relative one; install-relative paths resolve CWD-relative.
+        native_lsp_test.addFileArg2(sjon_lsp_bin, .{ .make_absolute = true });
         native_lsp_test.step.dependOn(&install_lsp.step);
         native_lsp_native_test = native_lsp_test;
 
         // Editor schema-bundle routing scenarios, in a sibling run step with
         // the same server-path handoff and install dependency. One
         // `lsp-native-test` step runs both files.
-        const bundle_test = b.addSystemCommand(&.{ "node", "--test", "tools/lsp_bundle_tests.mjs" });
-        bundle_test.setEnvironmentVariable("SJON_LSP_SERVER", b.getInstallPath(.bin, "sjon-lsp"));
+        const bundle_test = b.addSystemCommand(&.{
+            "sh",                                                                         "-c",
+            "export SJON_LSP_SERVER=\"$1\"\nexec node --test tools/lsp_bundle_tests.mjs", "sjon-lsp-path",
+        });
+        bundle_test.addFileArg2(sjon_lsp_bin, .{ .make_absolute = true });
         bundle_test.step.dependOn(&install_lsp.step);
         native_lsp_bundle_test = bundle_test;
 
@@ -902,6 +924,7 @@ pub fn build(b: *std.Build) void {
         linkSystemWasmtime(b, wasmtime_mod);
         const wasmtime_test = b.addTest(.{ .root_module = wasmtime_mod });
         const run_wasmtime_test = b.addRunArtifact(wasmtime_test);
+        run_wasmtime_test.has_side_effects = true;
         test_step.dependOn(&run_wasmtime_test.step);
         wrapKcov(b, cov_clean, cov_merge, "wasmtime", wasmtime_test);
 
@@ -922,6 +945,7 @@ pub fn build(b: *std.Build) void {
         linkSystemWasmtime(b, plugin_runtime_mod);
         const plugin_runtime_test = b.addTest(.{ .root_module = plugin_runtime_mod });
         const run_plugin_runtime_test = b.addRunArtifact(plugin_runtime_test);
+        run_plugin_runtime_test.has_side_effects = true;
         test_step.dependOn(&run_plugin_runtime_test.step);
         wrapKcov(b, cov_clean, cov_merge, "plugin-runtime", plugin_runtime_test);
     }
@@ -1303,6 +1327,7 @@ pub fn build(b: *std.Build) void {
     });
     if (plugin_exec) linkSystemWasmtime(b, fuzz_test.root_module);
     const run_fuzz = b.addRunArtifact(fuzz_test);
+    run_fuzz.has_side_effects = true;
     fuzz_step.dependOn(&run_fuzz.step);
 
     // ---------------------------------------------------------------------
@@ -1331,7 +1356,7 @@ pub fn build(b: *std.Build) void {
     const run_emit_codes = b.addRunArtifact(emit_diagnostic_codes);
     const diagnostic_codes_file = run_emit_codes.captureStdOut(.{});
     const audit_diagnostics = b.addSystemCommand(&.{"tools/audit_diagnostic_coverage.sh"});
-    audit_diagnostics.addFileArg(diagnostic_codes_file);
+    audit_diagnostics.addFileArg2(diagnostic_codes_file, .{});
     audit_diagnostics_step.dependOn(&audit_diagnostics.step);
 
     // ---------------------------------------------------------------------
@@ -1589,7 +1614,7 @@ fn addTestStep(
     name: []const u8,
     source: []const u8,
     target: std.Build.ResolvedTarget,
-    optimize: std.builtin.OptimizeMode,
+    optimize: std.lang.Optimize,
     imports: []const std.Build.Module.Import,
 ) *std.Build.Step.Compile {
     const t = b.addTest(.{
@@ -1601,13 +1626,16 @@ fn addTestStep(
         }),
     });
     const run = b.addRunArtifact(t);
+    // 0.17 reuses an earlier test run when nothing changed; tests must
+    // execute on every `zig build test` (B14 in the 0.16→0.17 mapping).
+    run.has_side_effects = true;
     test_step.dependOn(&run.step);
     wrapKcov(b, cov_clean, cov_merge, name, t);
     return t;
 }
 
 /// Build a freestanding wasm32 executable in the shape every SJON WASM
-/// artifact shares: `ReleaseSmall`, no libc, `entry = .disabled`,
+/// artifact shares: `.small` (ReleaseSmall), no libc, `entry = .disabled`,
 /// `rdynamic = true` (exported functions survive DCE with no `_start`).
 /// Returns the `*Compile` so callers wire installs / staging through it.
 fn addWasmExe(
@@ -1622,7 +1650,7 @@ fn addWasmExe(
         .root_module = b.createModule(.{
             .root_source_file = b.path(source),
             .target = wasm_target,
-            .optimize = .ReleaseSmall,
+            .optimize = .small,
             .link_libc = false,
             .imports = imports,
         }),
@@ -1667,7 +1695,7 @@ fn addSjonTool(
     b: *std.Build,
     sjon_mod: *std.Build.Module,
     target: std.Build.ResolvedTarget,
-    optimize: std.builtin.OptimizeMode,
+    optimize: std.lang.Optimize,
     name: []const u8,
     source: []const u8,
     step_name: []const u8,
@@ -1684,9 +1712,7 @@ fn addSjonTool(
         }),
     });
     const run = b.addRunArtifact(exe);
-    if (forward_args) {
-        if (b.args) |fwd| run.addArgs(fwd);
-    }
+    if (forward_args) run.addPassthruArgs();
     const step = b.step(step_name, step_desc);
     step.dependOn(&run.step);
     return .{ .exe = exe, .run = run, .step = step };

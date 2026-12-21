@@ -402,12 +402,26 @@ fn fuzzBinaryFromBinary(_: void, smith: *Smith) anyerror!void {
     defer tree.deinit();
 }
 
+/// Comptime string repetition — the 0.17.1 replacement for the removed
+/// `unit ** n` operator for multi-byte units (`@splat` covers single
+/// bytes only). Comptime parameters, so calls compose with `++`. The
+/// quota raise applies to the inlined comptime context: the seed lists
+/// below evaluate hundreds of entries around these calls, and 0.17's
+/// evaluator counts the helper's loop against the same 1000-branch
+/// budget (0.16 did not).
+fn repeat(comptime unit: []const u8, comptime n: usize) [unit.len * n]u8 {
+    @setEvalBranchQuota(20_000);
+    var buf: [unit.len * n]u8 = undefined;
+    for (0..n) |i| @memcpy(buf[i * unit.len ..][0..unit.len], unit);
+    return buf;
+}
+
 test "fuzz Binary.fromBinary: returns Tree or known error" {
     try testing.fuzz({}, fuzzBinaryFromBinary, .{
         .corpus = seeds(&.{
             "",
             // 16-byte zero header — bad magic.
-            "\x00" ** 16,
+            &repeat("\x00", 16),
             // Valid magic, zero version — invalid version.
             "SJ1\n\x00\x00\x00\x00" ++ "\x00\x00\x00\x00\x00\x00\x00\x00",
             // Truncated header.
@@ -493,7 +507,7 @@ test "fuzz BinaryCursor.init: never panics on arbitrary bytes" {
         .corpus = seeds(&.{
             "",
             "SJ1\n\x01\x00\x00\x00\x10\x00\x00\x00\x10\x00\x00\x00\x00\x00",
-            "\x00" ** 16,
+            &repeat("\x00", 16),
             "SJ1\n",
             // Bad pool offsets.
             "SJ1\n\x01\x00\x00\x00\x11\x00\x00\x00\x10\x00\x00\x00",
@@ -1330,7 +1344,7 @@ test "fuzz Lowering.runLoweringPass: parsed tree always lowers to a well-formed 
             "(node :at 12:34:56)",
             // A 1000-deep nest (the parser's ceiling is 1024), unterminated so
             // it fits the draw buffer.
-            "[" ** 1000,
+            &repeat("[", 1000),
             // Non-lowering shapes — unknown heads, scalars, vectors, exprs.
             "(scene :a 1)",
             "[1 2 3]",
@@ -3117,10 +3131,10 @@ test "fuzz Edit.nodeTable: every row's address resolves to that row" {
             // Several roots, so `root` is never a silent default.
             "(a 1) (b 2) (c 3)",
             // Width and depth: 500 positionals, and 500 levels of nesting.
-            "(f" ++ (" 1" ** 500) ++ ")",
-            ("(" ** 500) ++ (")" ** 500),
+            "(f" ++ repeat(" 1", 500) ++ ")",
+            &(repeat("(", 500) ++ repeat(")", 500)),
             // Recoveries: unclosed at every kind of boundary.
-            "(" ** 1000,
+            &repeat("(", 1000),
             "(f :a",
             "(f [1 2",
             "(f :a \"unterminated",

@@ -173,16 +173,14 @@ fn loadBundle(
         const reason = if (config.hasErrors())
             try a.dupe(u8, "the configuration is not valid")
         else
-            try std.fmt.allocPrint(
-                a,
+            try a.print(
                 "bundle index {d} is out of range for {d} configured bundle(s)",
                 .{ bundle_index, config.bundles.len },
             );
         try config_reports.append(a, .{
             .code = codes.bundle_unavailable,
             .severity = .err,
-            .message = try std.fmt.allocPrint(
-                a,
+            .message = try a.print(
                 "editor bundle {d} in `{s}` is unavailable: {s}",
                 .{ bundle_index, config.path, reason },
             ),
@@ -209,8 +207,7 @@ fn loadBundle(
         try config_reports.append(a, .{
             .code = codes.bundle_unavailable,
             .severity = .err,
-            .message = try std.fmt.allocPrint(
-                a,
+            .message = try a.print(
                 "editor bundle `{s}` has no manifest sources",
                 .{bundle.name},
             ),
@@ -265,8 +262,7 @@ fn loadBundle(
                 try config_reports.append(a, .{
                     .code = codes.bundle_source_read,
                     .severity = .err,
-                    .message = try std.fmt.allocPrint(
-                        a,
+                    .message = try a.print(
                         "unable to read required schema source `{s}`: {s}",
                         .{ manifest.path, @errorName(err) },
                     ),
@@ -349,8 +345,7 @@ fn loadBundle(
                     try config_reports.append(a, .{
                         .code = codes.bundle_aggregate,
                         .severity = diag.severity,
-                        .message = try std.fmt.allocPrint(
-                            a,
+                        .message = try a.print(
                             "schema aggregate error in source `{s}`: {s}",
                             .{ sources[index].path, diag.message },
                         ),
@@ -365,8 +360,7 @@ fn loadBundle(
             try config_reports.append(a, .{
                 .code = codes.bundle_aggregate,
                 .severity = diag.severity,
-                .message = try std.fmt.allocPrint(
-                    a,
+                .message = try a.print(
                     "schema aggregate error in bundle `{s}` cannot be attributed to one source: {s}; participating sources: {s}",
                     .{
                         bundle.name,
@@ -505,8 +499,8 @@ const Fixture = struct {
         errdefer arena.deinit();
         const a = arena.allocator();
         const tmp = testing.tmpDir(.{});
-        const dir = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{&tmp.sub_path});
-        const config_path = try std.fmt.allocPrint(a, "{s}/sjon-lsp.sjon", .{dir});
+        const dir = try a.print(".zig-cache/tmp/{s}", .{&tmp.sub_path});
+        const config_path = try a.print("{s}/sjon-lsp.sjon", .{dir});
         return .{ .tmp = tmp, .arena = arena, .dir = dir, .config_path = config_path };
     }
 
@@ -521,8 +515,7 @@ const Fixture = struct {
     }
 
     fn writePlugin(self: *Fixture, sub_path: []const u8, plugin_name: []const u8, form_name: []const u8) !void {
-        const source = try std.fmt.allocPrintSentinel(
-            testing.allocator,
+        const source = try testing.allocator.printSentinel(
             "(plugin :name {s} :version \"1.0.0\" (form :name {s} :open true))",
             .{ plugin_name, form_name },
             0,
@@ -551,8 +544,7 @@ fn quotedList(a: Allocator, values: []const []const u8) Allocator.Error![]u8 {
 fn singleBundleConfig(manifests: []const []const u8) ![:0]u8 {
     const list = try quotedList(testing.allocator, manifests);
     defer testing.allocator.free(list);
-    return std.fmt.allocPrintSentinel(
-        testing.allocator,
+    return testing.allocator.printSentinel(
         "(sjon-lsp :version 1 :bundles [(bundle :name b :files [\"**/*.sjon\"] :manifests [{s}])])",
         .{list},
         0,
@@ -560,8 +552,7 @@ fn singleBundleConfig(manifests: []const []const u8) ![:0]u8 {
 }
 
 fn sameSource(plugin_name: []const u8, target: []const u8) ![:0]u8 {
-    return std.fmt.allocPrintSentinel(
-        testing.allocator,
+    return testing.allocator.printSentinel(
         \\(plugin :name {s} :version "1.0.0"
         \\  (value-kind :name ref-kind
         \\    :underlying symbol
@@ -835,8 +826,7 @@ test "schema bundle: unrelated valid bundle remains ready" {
     defer fixture.deinit();
     try fixture.writePlugin("good.sjon", "good", "g");
 
-    const config_source = try std.fmt.allocPrintSentinel(
-        testing.allocator,
+    const config_source = try testing.allocator.printSentinel(
         "(sjon-lsp :version 1 :bundles [" ++
             " (bundle :name bad :files [\"bad.sjon\"] :manifests [\"missing.sjon\"])" ++
             " (bundle :name good :files [\"good.sjon\"] :manifests [\"good.sjon\"])" ++

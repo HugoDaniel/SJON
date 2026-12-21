@@ -6,6 +6,114 @@ enum — are versioned and corpus-gated; nothing changes them silently.
 
 ## Unreleased
 
+## 1.9.0 — 2026-12-21
+
+An identity-and-provenance release — know where every value comes from.
+Binary wire stays v5, the diagnostic-code enum is unchanged, and the
+conformance corpus stays at 393 cases. The new surface is additive: no
+existing host-result field, edit action, or manifest key changed meaning.
+The build requirement moves to Zig 0.17.1.
+
+### Added
+
+- **`sjon inspect` — declared identities from the CLI.** The verb is
+  `validate`'s pipeline with a different writer: it validates the document
+  and prints its declared identities beside the diagnostics, so a script
+  can discover a declaration and edit it without embedding the WASM
+  runtime and without parsing human text. Each row names a declared symbol
+  — `(registry, scope, symbol)` — says whether it resolves (`resolved` or
+  `ambiguous`), and carries the `{root, path}` address an edit action
+  already takes. `--format=json` reuses `validate`'s envelope with a
+  trailing `identities` array, and because the address is already an edit
+  action's fields, `jq` can lift a row's `.address` into a `replace`
+  action handed to `sjon edit --actions=-`; the composition is documented
+  in docs/TOOLING.md. Rows are payload, never errors: the exit code is
+  decided by diagnostics alone, exactly as `validate` decides it —
+  colliding `:name` declarations keep `validate`'s exit 1 (the
+  err-severity `duplicate_cross_ref_target`) with the ambiguous row
+  printed as payload, and a clean document exits 0. The row serializer is
+  shared with the wasm envelope (`Host.appendIdentityRowsJson`), so the
+  CLI and the web host cannot drift. The verb shares `validate`'s
+  `--format=`, `--project-root`, `--no-project`, and `-` for stdin;
+  `--identities` is the explicit spelling of the default (and only)
+  section, with byte-identical output.
+
+- **Field-level lowering provenance.** A generated field can now say
+  which authored fields produced it. `EmittedKvpair.origin` is a slice of
+  `FieldOrigin` contributors in hook-declared order: `.authored { span,
+  key? }` names the authored bytes this contributor read — indexed
+  against this layer's input tree, obeying the one-layer rule the
+  provenance table's `source_form_idx` already requires — and
+  `.synthetic` asserts explicitly that the hook computed the value and no
+  authored bytes stand behind it. Empty (the default) is **no claim**,
+  not "origin unknown": it carries no information a consumer could
+  mistake for an assertion, and every existing hook compiles and behaves
+  byte-for-byte as before. The first `.authored` contributor's span
+  overrides the span stamped on the kvpair — key span, kvpair span, and
+  the value subtree — the `EmittedForm.source_span` mechanism at field
+  grain; a synthetic-only or empty list keeps the form span. The origins
+  surface on the same one-hop table as form provenance:
+  `LoweringProvenance.lookup(lowered_form_idx)` returns the `Entry`
+  carrying a `fields` slice with one `FieldEntry { key, origins }` per
+  emitted kvpair that declared origins, in kvpair order — one lookup per
+  `(form, key)`, no second table to keep in step. A hook that declares no
+  origins leaves `fields` empty; nothing is invented for origin-less
+  fields, and nested emitted forms stay form-level, the same one-entry
+  boundary the table has always had. The hook contract is documented in
+  docs/plugin-model-v1.md, and `zig build lowering-demo` prints each
+  terminal field's origins — authored key and span, chained contributors,
+  synthetic, or no claim.
+
+### Fixed
+
+- **The language server no longer leaks an arena bucket on every
+  legacy-project reload.** A struct literal has no guaranteed field
+  evaluation order. In `discovery.discover`'s legacy-marker return,
+  `.arena` copied the arena state and `.project_path` allocated through
+  that arena in the same literal: Zig 0.16 happened to evaluate the join
+  first, 0.17 evaluates the arena copy first, and the join's bucket links
+  only into the local arena — leaking one 982-byte bucket when the
+  function returns the selection by value. Both allocations (the same
+  latent shape sat in `initializationRoots`) now happen before the
+  literal.
+
+- **The fuzz root target compiles under 0.17's comptime branch quota.**
+  0.17's comptime evaluator counts `repeat()`'s loop against the same
+  1000-branch budget as the surrounding seed-list literal (0.16 did not),
+  and the fuzz root target — unlike the test step that imports `fuzz.zig`
+  — analyzes every test body, so the quota tripped there;
+  `@setEvalBranchQuota` inside the helper raises the budget for the
+  inlined context. The `++` of two `repeat()` array values is an array
+  value, not a pointer, and 0.17 requires an explicit `&` for the slice
+  coercion.
+
+- **`shapes-demo` panics on its leak count instead of discarding it.**
+  The demo's `main` ran under a `SafeAllocator` but
+  `defer _ = gpa_state.deinit()` threw the leak count away, so the demo
+  could leak silently; the inline test already gated leaks through
+  `testing.allocator`, and now both paths fail loudly.
+
+### Changed
+
+- **The project builds with Zig 0.17.1.** The toolchain requirement moves
+  from 0.16 to 0.17.1: `build.zig.zon` pins
+  `.minimum_zig_version = "0.17.1"`, and `build.zig` now refuses older
+  compilers with an order-based version check instead of trusting the
+  zon's declaration. The migration was staged to keep every intermediate
+  commit buildable: portable spellings landed first (`dupeSentinel`,
+  `builtin.target.os.tag`, forced test re-runs on every invocation), then
+  the switch itself — `@splat` plus a per-file `repeat()` helper replace
+  `**` repetition, `std.lang.Optimize` replaces the removed optimize-mode
+  spellings, and reflection reads `field_names` / `field_types` /
+  `field_attrs` parallel slices — then every deprecated alias that still
+  compiled on 0.17.1 was renamed to its replacement so none survives an
+  upstream removal: `Allocator.print` / `printSentinel` (417 sites),
+  `@fromBackingInt` / `@backingInt` (179), `std.heap.SafeAllocator` (15),
+  and `builtin.mode.runtimeSafety()`. PatternQuery's
+  allocator-observability trip-wires were re-pinned from measurement on
+  0.17.1; the identity claims all still hold exactly. Builders need Zig
+  0.17.1 or newer, and the distributed WASM artifacts are built on it.
+
 ## 1.8.0 — 2026-11-21
 
 A consumer-API release for the hosts and their packages. Binary wire stays v5,

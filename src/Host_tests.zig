@@ -569,8 +569,7 @@ test "D3: matching (use-plugin … :hash) pin resolves cleanly" {
         .wasm = wasm_bytes,
     } } };
 
-    const src = try std.fmt.allocPrintSentinel(
-        a,
+    const src = try a.printSentinel(
         "(use-plugin \"shapes\" :hash \"sha256-{s}\")\n(circle :r 4)\n",
         .{hex},
         0,
@@ -2121,6 +2120,239 @@ test "D8-staging: three layers keep three" {
 }
 
 // ---------------------------------------------------------------------------
+// Field-level provenance through the stages (ask 35). Hook A emits a
+// `glyph` whose `:geometry` cites two authored fields and whose `:capacity`
+// is explicitly synthetic; hook B lowers `glyph` to `draw`, citing nodes of
+// layer 0's output tree (its own input tree). The chain pairs each hop with
+// both trees, and each entry's field origins answer against the tree that
+// hop's source side names.
+// ---------------------------------------------------------------------------
+
+fn lowerFieldTextToGlyph(
+    arena: std.mem.Allocator,
+    input: *const Lowering.LoweringInput,
+    out: *Lowering.LoweringOutput,
+) Lowering.LoweringError!void {
+    const text = (try input.symbol("string")) orelse return error.HookFailed;
+    const font = (try input.symbol("font")) orelse return error.HookFailed;
+    const string_node = (try input.subtree("string")) orelse return error.HookFailed;
+    const font_node = (try input.subtree("font")) orelse return error.HookFailed;
+    const size = (try input.number("size")) orelse return error.HookFailed;
+    const tree = input.view.tree;
+
+    var geo_origins: std.ArrayList(Lowering.FieldOrigin) = .empty;
+    try geo_origins.append(arena, .{ .authored = .{
+        .span = tree.spanOf(string_node),
+        .key = try arena.dupe(u8, "string"),
+    } });
+    try geo_origins.append(arena, .{ .authored = .{
+        .span = tree.spanOf(font_node),
+        .key = try arena.dupe(u8, "font"),
+    } });
+    var cap_origins: std.ArrayList(Lowering.FieldOrigin) = .empty;
+    try cap_origins.append(arena, .synthetic);
+
+    var kvpairs: std.ArrayList(Lowering.EmittedKvpair) = .empty;
+    try kvpairs.append(arena, .{
+        .key = try arena.dupe(u8, "geometry"),
+        .value = .{ .string = try arena.print("{s}:{s}", .{ text, font }) },
+        .origin = try geo_origins.toOwnedSlice(arena),
+    });
+    try kvpairs.append(arena, .{
+        .key = try arena.dupe(u8, "capacity"),
+        .value = .{ .number = size },
+        .origin = try cap_origins.toOwnedSlice(arena),
+    });
+    try out.append(arena, .{
+        .head = try arena.dupe(u8, "glyph"),
+        .kvpairs = try kvpairs.toOwnedSlice(arena),
+        .source_form_idx = input.form_idx,
+    });
+}
+
+fn lowerFieldGlyphToDraw(
+    arena: std.mem.Allocator,
+    input: *const Lowering.LoweringInput,
+    out: *Lowering.LoweringOutput,
+) Lowering.LoweringError!void {
+    const geometry = (try input.string("geometry")) orelse return error.HookFailed;
+    const capacity = (try input.number("capacity")) orelse return error.HookFailed;
+    const geometry_node = (try input.subtree("geometry")) orelse return error.HookFailed;
+    const capacity_node = (try input.subtree("capacity")) orelse return error.HookFailed;
+    const tree = input.view.tree;
+
+    var geo_origins: std.ArrayList(Lowering.FieldOrigin) = .empty;
+    try geo_origins.append(arena, .{ .authored = .{
+        .span = tree.spanOf(geometry_node),
+        .key = try arena.dupe(u8, "geometry"),
+    } });
+    try geo_origins.append(arena, .{ .authored = .{
+        .span = tree.spanOf(capacity_node),
+        .key = try arena.dupe(u8, "capacity"),
+    } });
+    var cap_origins: std.ArrayList(Lowering.FieldOrigin) = .empty;
+    try cap_origins.append(arena, .synthetic);
+
+    var kvpairs: std.ArrayList(Lowering.EmittedKvpair) = .empty;
+    try kvpairs.append(arena, .{
+        .key = try arena.dupe(u8, "geometry"),
+        .value = .{ .string = try arena.print("{s}/{d}", .{ geometry, capacity }) },
+        .origin = try geo_origins.toOwnedSlice(arena),
+    });
+    try kvpairs.append(arena, .{
+        .key = try arena.dupe(u8, "capacity"),
+        .value = .{ .number = capacity },
+        .origin = try cap_origins.toOwnedSlice(arena),
+    });
+    try out.append(arena, .{
+        .head = try arena.dupe(u8, "draw"),
+        .kvpairs = try kvpairs.toOwnedSlice(arena),
+        .source_form_idx = input.form_idx,
+    });
+}
+
+const field_origin_hooks = struct {
+    const text_to_glyph: Lowering.LoweringHook = .{
+        .id = "test/text-to-glyph-v1",
+        .lower = lowerFieldTextToGlyph,
+    };
+    const glyph_to_draw: Lowering.LoweringHook = .{
+        .id = "test/glyph-to-draw-v1",
+        .lower = lowerFieldGlyphToDraw,
+    };
+};
+
+const FIELD_PROVENANCE_MANIFEST: [:0]const u8 =
+    \\(plugin :name fieldgpu :version "1.0.0"
+    \\  (form :name text
+    \\    (key :name string :type symbol :optional false)
+    \\    (key :name font :type symbol :optional false)
+    \\    (key :name size :type number :optional true)
+    \\    (key :name at :type vector :optional true)
+    \\    :lowering (lowering :hook test/text-to-glyph-v1 :produces [glyph]))
+    \\  (form :name glyph
+    \\    (key :name geometry :type string :optional false)
+    \\    (key :name capacity :type number :optional false)
+    \\    :lowering (lowering :hook test/glyph-to-draw-v1 :produces [draw]))
+    \\  (form :name draw
+    \\    (key :name geometry :type string :optional false)
+    \\    (key :name capacity :type number :optional false)))
+    \\(text :string glyph :font medium :size 12 :at [4 8])
+    \\
+;
+
+test "D8-staging: field origins ride two layers with one-layer spans" {
+    const a = std.testing.allocator;
+    var registry: Lowering.LoweringRegistry = .{};
+    defer registry.deinit(a);
+    try registry.register(a, field_origin_hooks.text_to_glyph);
+    try registry.register(a, field_origin_hooks.glyph_to_draw);
+
+    var r = try Host.validateDocument(a, FIELD_PROVENANCE_MANIFEST, .{ .lowering_registry = &registry });
+    defer r.deinit();
+    try std.testing.expect(!r.hasErrors());
+    try std.testing.expectEqual(@as(usize, 2), r.lowering_stages.len);
+
+    const verb = r.data_forest[0];
+    const source_string = kvpairValueOf(&r.tree, verb, "string") orelse return error.TestNoSourceString;
+    const source_font = kvpairValueOf(&r.tree, verb, "font") orelse return error.TestNoSourceFont;
+    const string_span = r.tree.spanOf(source_string);
+    const font_span = r.tree.spanOf(source_font);
+
+    // Layer 0 (hook A): glyph fields carry two authored `:geometry`
+    // contributors in hook order and synthetic `:capacity`; their spans
+    // resolve against layer 0's input tree, the author tree.
+    const stage0 = &r.lowering_stages[0];
+    const glyph_root = stage0.tree.root[0];
+    try std.testing.expectEqualStrings("glyph", stage0.tree.formHeader(glyph_root).head);
+    const entry0 = stage0.provenance.lookup(glyph_root) orelse return error.TestNoEntry0;
+    try std.testing.expectEqualStrings("test/text-to-glyph-v1", entry0.hook_id);
+    try std.testing.expectEqual(verb, entry0.source_form_idx);
+    try std.testing.expectEqual(@as(usize, 2), entry0.fields.len);
+    try std.testing.expectEqualStrings("geometry", entry0.fields[0].key);
+    try std.testing.expectEqual(@as(usize, 2), entry0.fields[0].origins.len);
+    try std.testing.expect(std.meta.activeTag(entry0.fields[0].origins[0]) == .authored);
+    try std.testing.expect(std.meta.activeTag(entry0.fields[0].origins[1]) == .authored);
+    try std.testing.expectEqualStrings("string", entry0.fields[0].origins[0].authored.key.?);
+    try std.testing.expectEqual(string_span.start, entry0.fields[0].origins[0].authored.span.start);
+    try std.testing.expectEqual(string_span.end, entry0.fields[0].origins[0].authored.span.end);
+    try std.testing.expectEqualStrings("font", entry0.fields[0].origins[1].authored.key.?);
+    try std.testing.expectEqual(font_span.start, entry0.fields[0].origins[1].authored.span.start);
+    try std.testing.expectEqual(font_span.end, entry0.fields[0].origins[1].authored.span.end);
+    try std.testing.expectEqualStrings("capacity", entry0.fields[1].key);
+    try std.testing.expectEqual(@as(usize, 1), entry0.fields[1].origins.len);
+    try std.testing.expect(std.meta.activeTag(entry0.fields[1].origins[0]) == .synthetic);
+
+    // Layer 1 (hook B): draw fields cite nodes of layer 0's output tree —
+    // the tree this layer's pass ran over.
+    const stage1 = &r.lowering_stages[1];
+    const draw_root = stage1.tree.root[0];
+    try std.testing.expectEqualStrings("draw", stage1.tree.formHeader(draw_root).head);
+    const entry1 = stage1.provenance.lookup(draw_root) orelse return error.TestNoEntry1;
+    try std.testing.expectEqualStrings("test/glyph-to-draw-v1", entry1.hook_id);
+    try std.testing.expectEqual(glyph_root, entry1.source_form_idx);
+    try std.testing.expectEqual(@as(usize, 2), entry1.fields.len);
+
+    const glyph_geometry = kvpairValueOf(&stage0.tree, glyph_root, "geometry") orelse return error.TestNoGlyphGeometry;
+    const glyph_capacity = kvpairValueOf(&stage0.tree, glyph_root, "capacity") orelse return error.TestNoGlyphCapacity;
+    const glyph_geometry_span = stage0.tree.spanOf(glyph_geometry);
+    const glyph_capacity_span = stage0.tree.spanOf(glyph_capacity);
+
+    try std.testing.expectEqualStrings("geometry", entry1.fields[0].key);
+    try std.testing.expectEqual(@as(usize, 2), entry1.fields[0].origins.len);
+    try std.testing.expectEqualStrings("geometry", entry1.fields[0].origins[0].authored.key.?);
+    try std.testing.expectEqual(glyph_geometry_span.start, entry1.fields[0].origins[0].authored.span.start);
+    try std.testing.expectEqual(glyph_geometry_span.end, entry1.fields[0].origins[0].authored.span.end);
+    try std.testing.expectEqualStrings("capacity", entry1.fields[0].origins[1].authored.key.?);
+    try std.testing.expectEqual(glyph_capacity_span.start, entry1.fields[0].origins[1].authored.span.start);
+    try std.testing.expectEqual(glyph_capacity_span.end, entry1.fields[0].origins[1].authored.span.end);
+    try std.testing.expectEqualStrings("capacity", entry1.fields[1].key);
+    try std.testing.expectEqual(@as(usize, 1), entry1.fields[1].origins.len);
+    try std.testing.expect(std.meta.activeTag(entry1.fields[1].origins[0]) == .synthetic);
+
+    // The terminal aliases answer the same entry.
+    const lt = r.lowered_tree orelse return error.TestNoLoweredTree;
+    try std.testing.expectEqual(draw_root, lt.root[0]);
+    const terminal_entry = r.lowering_provenance.lookup(lt.root[0]) orelse return error.TestNoTerminalEntry;
+    try std.testing.expectEqual(entry1.fields.ptr, terminal_entry.fields.ptr);
+
+    // The chain pairs each hop with its trees, and each field-origin read
+    // resolves against that hop's source tree — never across a hop.
+    var buf: [Lowering.MAX_LOWERING_STAGES]Host.Hop = undefined;
+    const chain = r.provenanceChain(lt.root[0], &buf);
+    try std.testing.expectEqual(@as(usize, 2), chain.len);
+    try std.testing.expectEqualStrings("test/text-to-glyph-v1", chain[0].hook_id);
+    try std.testing.expectEqual(&r.tree, chain[0].source_tree);
+    try std.testing.expectEqual(&stage0.tree, chain[0].lowered_tree);
+    try std.testing.expectEqual(verb, chain[0].source_form_idx);
+    try std.testing.expectEqual(glyph_root, chain[0].lowered_form_idx);
+    try std.testing.expectEqualStrings("test/glyph-to-draw-v1", chain[1].hook_id);
+    try std.testing.expectEqual(&stage0.tree, chain[1].source_tree);
+    try std.testing.expectEqual(&stage1.tree, chain[1].lowered_tree);
+    try std.testing.expectEqual(glyph_root, chain[1].source_form_idx);
+    try std.testing.expectEqual(draw_root, chain[1].lowered_form_idx);
+
+    for (chain, 0..) |hop, i| {
+        const stage = &r.lowering_stages[i];
+        const entry = stage.provenance.lookup(hop.lowered_form_idx) orelse return error.TestNoHopEntry;
+        const geometry_entry = entry.fields[0];
+        try std.testing.expectEqualStrings("geometry", geometry_entry.key);
+
+        // Every authored contributor's span names a node of this hop's
+        // source tree, whatever layer that tree is.
+        for (geometry_entry.origins) |origin| {
+            try std.testing.expect(std.meta.activeTag(origin) == .authored);
+            const source_key = origin.authored.key.?;
+            const source_node = kvpairValueOf(hop.source_tree, hop.source_form_idx, source_key) orelse
+                return error.TestNoHopSourceNode;
+            const source_span = hop.source_tree.spanOf(source_node);
+            try std.testing.expectEqual(source_span.start, origin.authored.span.start);
+            try std.testing.expectEqual(source_span.end, origin.authored.span.end);
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------
 // `provenanceChain` — the walk over `lowering_stages`, source-first. What it
 // adds over reading the stage list by hand is that every index arrives paired
 // with the tree it indexes, so the "read a `u32` against the wrong tree"
@@ -3137,7 +3369,7 @@ test "evalExpr: inline plugin manifest aggregates schema before eval" {
 // ----------------------------------------------------------------------
 
 fn tmpRootPath(a: std.mem.Allocator, sub_path: []const u8) ![]u8 {
-    return std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{sub_path});
+    return a.print(".zig-cache/tmp/{s}", .{sub_path});
 }
 
 test "loadProject: no project root → core-only schema, no diagnostics" {
@@ -4340,9 +4572,9 @@ test "prepareSchema: resolved dependencies survive failed manifest loads" {
     });
     defer prepared.deinit();
 
-    const bad_path = try std.fmt.allocPrint(a, "{s}/bad.sjon", .{root});
+    const bad_path = try a.print("{s}/bad.sjon", .{root});
     defer a.free(bad_path);
-    const good_path = try std.fmt.allocPrint(a, "{s}/good.sjon", .{root});
+    const good_path = try a.print("{s}/good.sjon", .{root});
     defer a.free(good_path);
 
     // Both paths are recorded even though only one manifest loaded.
@@ -4383,7 +4615,7 @@ test "prepareSchema: resolver root is the supplied marker directory" {
     });
     defer prepared.deinit();
 
-    const expected = try std.fmt.allocPrint(a, "{s}/schemas/shapes.sjon", .{root});
+    const expected = try a.print("{s}/schemas/shapes.sjon", .{root});
     defer a.free(expected);
 
     try std.testing.expectEqual(@as(usize, 1), prepared.plugin_results.len);
@@ -4404,7 +4636,7 @@ test "prepareSchema: inline-only preparation does not read the project file" {
         .sub_path = "sjon-project.sjon",
         .data = "(not-a-project :plugins [])\n",
     });
-    const project_file = try std.fmt.allocPrint(a, "{s}/sjon-project.sjon", .{root});
+    const project_file = try a.print("{s}/sjon-project.sjon", .{root});
     defer a.free(project_file);
 
     const doc: [:0]const u8 =
@@ -4450,7 +4682,7 @@ test "prepareSchema: explicit references retain applicable project diagnostics" 
         .sub_path = "sjon-project.sjon",
         .data = "(project :plugins [\"missing.sjon\"])\n",
     });
-    const project_file = try std.fmt.allocPrint(a, "{s}/sjon-project.sjon", .{root});
+    const project_file = try a.print("{s}/sjon-project.sjon", .{root});
     defer a.free(project_file);
 
     const doc: [:0]const u8 = "(use-plugin \"shapes\" :path \"shapes.sjon\")\n";
@@ -5060,7 +5292,7 @@ test "Host identities: sibling insertion and root move preserve the key and refr
 fn editedSource(a: std.mem.Allocator, src: [:0]const u8, action: []const u8) ![:0]const u8 {
     var bytes = try Edit.applyEditFromJsonString(a, src, action, .{});
     defer bytes.deinit();
-    return try a.dupeZ(u8, bytes.data);
+    return try a.dupeSentinel(u8, bytes.data, 0);
 }
 
 test "Host identities: rows are deterministic and index-arena independent" {

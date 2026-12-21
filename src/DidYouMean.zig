@@ -219,9 +219,9 @@ test "DidYouMean.distance: long-string fallback" {
     // Strings longer than 64 chars fall back to the length-difference
     // heuristic. The result is always ≥ the true distance, so the
     // MAX_DISTANCE filter still rejects far-apart names.
-    const long_a = "a" ** 100;
-    const long_b = "b" ** 100;
-    const d = distance(long_a, long_b);
+    const long_a: [100]u8 = @splat('a');
+    const long_b: [100]u8 = @splat('b');
+    const d = distance(&long_a, &long_b);
     // Heuristic returns max(len_a, len_b) = 100. MAX_DISTANCE is 3, so
     // this is correctly classified as "not a suggestion."
     try testing.expect(d >= MAX_DISTANCE);

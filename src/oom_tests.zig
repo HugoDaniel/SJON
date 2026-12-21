@@ -684,7 +684,7 @@ test "OOM: applyEdits converges folding insert_root then remove_root, both layou
                 // Two roots survive: `c` in front, `b` removed. The exact
                 // bytes are `Edit`'s own tests' business; convergence is this
                 // one's.
-                const src_z = try testing.allocator.dupeZ(u8, out.data);
+                const src_z = try testing.allocator.dupeSentinel(u8, out.data, 0);
                 defer testing.allocator.free(src_z);
                 var tree = try sjon.parse(testing.allocator, src_z);
                 defer tree.deinit();
@@ -872,7 +872,7 @@ test "OOM: validate exercising required-key emit converges" {
 // ---------------------------------------------------------------------------
 // 16. ManifestLoader — bound-load happy path (numeric-bounds with unit
 //     literal, exercises `loadBound`'s string `a.dupe` allocation plus
-//     the consistency-check `std.fmt.allocPrint` paths).
+//     the consistency-check `Allocator.print` paths).
 // ---------------------------------------------------------------------------
 
 const bounds_manifest_source: [:0]const u8 =

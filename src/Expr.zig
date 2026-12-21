@@ -784,15 +784,15 @@ fn processEval(
         .date => try values.append(gpa, .{ .date = tree.dateOf(idx) }),
         .time => try values.append(gpa, .{ .time = tree.timeOf(idx) }),
         .string => {
-            const si: Ast.StringIndex = @enumFromInt(tree.dataOf(idx).single);
+            const si: Ast.StringIndex = @fromBackingInt(@intCast(tree.dataOf(idx).single));
             try values.append(gpa, .{ .string = tree.stringSlice(si) });
         },
         .keyword => {
-            const si: Ast.StringIndex = @enumFromInt(tree.dataOf(idx).single);
+            const si: Ast.StringIndex = @fromBackingInt(@intCast(tree.dataOf(idx).single));
             try values.append(gpa, .{ .keyword = tree.stringSlice(si) });
         },
         .symbol => {
-            const si: Ast.StringIndex = @enumFromInt(tree.dataOf(idx).single);
+            const si: Ast.StringIndex = @fromBackingInt(@intCast(tree.dataOf(idx).single));
             const v = env.lookup(tree.stringSlice(si)) orelse return error.UnknownBinding;
             try values.append(gpa, v);
         },
@@ -1043,7 +1043,7 @@ fn scheduleLet(
         const name_idx = binds[2 * i];
         const value_idx = binds[2 * i + 1];
         if (tree.tagOf(name_idx) != .symbol) return error.InvalidLetBinding;
-        const name_si: Ast.StringIndex = @enumFromInt(tree.dataOf(name_idx).single);
+        const name_si: Ast.StringIndex = @fromBackingInt(@intCast(tree.dataOf(name_idx).single));
         const name = tree.stringSlice(name_si);
         try frames.append(gpa, .{ .let_commit = .{
             .name = name,
@@ -1178,8 +1178,8 @@ fn scheduleBinder(
         if (binder_elems.len != 2) return error.InvalidBinderShape;
         if (tree.tagOf(binder_elems[0]) != .symbol) return error.InvalidBinderShape;
         if (tree.tagOf(binder_elems[1]) != .symbol) return error.InvalidBinderShape;
-        const acc_si: Ast.StringIndex = @enumFromInt(tree.dataOf(binder_elems[0]).single);
-        const x_si: Ast.StringIndex = @enumFromInt(tree.dataOf(binder_elems[1]).single);
+        const acc_si: Ast.StringIndex = @fromBackingInt(@intCast(tree.dataOf(binder_elems[0]).single));
+        const x_si: Ast.StringIndex = @fromBackingInt(@intCast(tree.dataOf(binder_elems[1]).single));
         const acc_name = tree.stringSlice(acc_si);
         const x_name = tree.stringSlice(x_si);
         // Distinct names: `[acc acc]` would make symbol lookup
@@ -1219,7 +1219,7 @@ fn scheduleBinder(
     const binder_elems = tree.vectorElements(binder_idx);
     if (binder_elems.len != 1) return error.InvalidBinderShape;
     if (tree.tagOf(binder_elems[0]) != .symbol) return error.InvalidBinderShape;
-    const name_si: Ast.StringIndex = @enumFromInt(tree.dataOf(binder_elems[0]).single);
+    const name_si: Ast.StringIndex = @fromBackingInt(@intCast(tree.dataOf(binder_elems[0]).single));
     const binder_name = tree.stringSlice(name_si);
 
     // xs and body each reject paired keyword children — same posture
@@ -1515,7 +1515,7 @@ fn processApplyForm(
         // once and none is read uninitialized. Assert it at the source so
         // a future regression in slot construction trips here, not as a
         // wrong result deep inside applyFunction.
-        if (std.debug.runtime_safety) {
+        if (@import("builtin").mode.runtimeSafety()) {
             for (slots, 0..) |s, k| {
                 std.debug.assert(s < argc);
                 for (slots[0..k]) |prev| std.debug.assert(prev != s);

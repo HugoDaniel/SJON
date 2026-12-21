@@ -98,7 +98,7 @@ pub const NodeView = struct {
 /// Discriminator for one entry in a form's children list. Aliased to
 /// `Binary.ChildTag` — wire-format and read-API agree on the vocabulary
 /// (`positional`, `keyword`); the wire-byte annotation on `ChildTag` is
-/// inert at this layer (no `@intFromEnum` calls happen on read entries).
+/// inert at this layer (no `@backingInt` calls happen on read entries).
 pub const ChildKind = fmt.ChildTag;
 
 /// One form-child entry. The `value` field's `NodeView` describes the
@@ -1632,13 +1632,13 @@ test "cursor: rejects bytes shorter than HEADER_SIZE with Truncated" {
 }
 
 test "cursor: rejects bad magic with InvalidMagic" {
-    var bytes: [16]u8 = .{0} ** 16;
+    var bytes: [16]u8 = @splat(0);
     @memcpy(bytes[0..4], "WRNG");
     try testing.expectError(error.InvalidMagic, Cursor.init(&bytes));
 }
 
 test "cursor: rejects unknown wire version with InvalidVersion" {
-    var bytes: [16]u8 = .{0} ** 16;
+    var bytes: [16]u8 = @splat(0);
     @memcpy(bytes[0..4], &fmt.wire_magic);
     bytes[4] = 0xFF;
     try testing.expectError(error.InvalidVersion, Cursor.init(&bytes));

@@ -1,8 +1,8 @@
 .{
     .name = .sjon,
-    .version = "1.8.0",
+    .version = "1.9.0",
     .fingerprint = 0x55e1a5afcbd94641,
-    .minimum_zig_version = "0.16.0",
+    .minimum_zig_version = "0.17.1",
     .paths = .{
         "build.zig",
         "build.zig.zon",
@@ -22,8 +22,8 @@
         // comptime block that lets `basic_server` accept a handler this
         // size under the default branch quota.
         .lsp_kit = .{
-            .url = "https://github.com/zigtools/lsp-kit/archive/ec325a3c33d1da7708cf513355208f74d9560580.tar.gz",
-            .hash = "lsp_kit-0.1.0-bi_PL_kyDACVTEhLaMq2-PJx0MocqRyjXDAN0ybMUyQQ",
+            .url = "https://github.com/zigtools/lsp-kit/archive/ec93c34e2d4a4abcfea52d95ee795940d92936c2.tar.gz",
+            .hash = "lsp_kit-0.1.0-bi_PL-Q3DACOPBc4-eV-gS_URRAIoPydjMlChwZ588Ic",
             .lazy = true,
         },
     },

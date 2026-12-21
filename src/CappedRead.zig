@@ -40,13 +40,13 @@ test "readFile: a file at/over the cap errors cleanly, never truncates (D.18)" {
     var tmp = testing.tmpDir(.{});
     defer tmp.cleanup();
 
-    const content = "x" ** 100;
-    try tmp.dir.writeFile(testing.io, .{ .sub_path = "big.bin", .data = content });
+    const content: [100]u8 = @splat('x');
+    try tmp.dir.writeFile(testing.io, .{ .sub_path = "big.bin", .data = &content });
 
     var arena = std.heap.ArenaAllocator.init(testing.allocator);
     defer arena.deinit();
     const a = arena.allocator();
-    const path = try std.fmt.allocPrint(a, ".zig-cache/tmp/{s}/big.bin", .{&tmp.sub_path});
+    const path = try a.print(".zig-cache/tmp/{s}/big.bin", .{&tmp.sub_path});
 
     // A 16-byte cap over 100 bytes of content: a clean error, not a
     // silent truncation, not a panic.

@@ -883,9 +883,9 @@ fn replayInlineCaseBinary(a: Allocator, case_name: []const u8) !void {
     // project root (so explicit `:path` refs resolve), a `sjon-project.sjon`
     // sibling attaches the name index when present, and `lowering-*` cases
     // register the test hooks so the host pass finds them.
-    const project_root = try std.fmt.allocPrint(a, "conformance/cases/{s}", .{case_name});
+    const project_root = try a.print("conformance/cases/{s}", .{case_name});
     defer a.free(project_root);
-    const project_file_path = try std.fmt.allocPrint(a, "{s}/sjon-project.sjon", .{project_root});
+    const project_file_path = try a.print("{s}/sjon-project.sjon", .{project_root});
     defer a.free(project_file_path);
     const has_project_file = blk: {
         std.Io.Dir.cwd().access(std.testing.io, project_file_path, .{}) catch break :blk false;
@@ -965,8 +965,8 @@ fn runInlineManifestCase(a: Allocator, case_name: []const u8) !void {
     // relative to the case dir. Only attach `project_file` when a sibling
     // `sjon-project.sjon` exists; cases without one still get a resolver
     // (for `:path`) but no name index.
-    const project_root = try std.fmt.allocPrint(aa, "conformance/cases/{s}", .{case_name});
-    const project_file_path = try std.fmt.allocPrint(aa, "{s}/sjon-project.sjon", .{project_root});
+    const project_root = try aa.print("conformance/cases/{s}", .{case_name});
+    const project_file_path = try aa.print("{s}/sjon-project.sjon", .{project_root});
     const has_project_file = blk: {
         std.Io.Dir.cwd().access(std.testing.io, project_file_path, .{}) catch break :blk false;
         break :blk true;

@@ -621,7 +621,7 @@ pub fn requireFunc(
     if (got_params.data) |arr| {
         for (params, 0..) |want, i| {
             const got_vt = arr[i] orelse return error.SignatureMismatch;
-            if (wasm_valtype_kind(got_vt) != @intFromEnum(want)) {
+            if (wasm_valtype_kind(got_vt) != @backingInt(want)) {
                 recordDetail("function param type does not match expected signature");
                 return error.SignatureMismatch;
             }
@@ -630,7 +630,7 @@ pub fn requireFunc(
     if (got_results.data) |arr| {
         for (results, 0..) |want, i| {
             const got_vt = arr[i] orelse return error.SignatureMismatch;
-            if (wasm_valtype_kind(got_vt) != @intFromEnum(want)) {
+            if (wasm_valtype_kind(got_vt) != @backingInt(want)) {
                 recordDetail("function result type does not match expected signature");
                 return error.SignatureMismatch;
             }

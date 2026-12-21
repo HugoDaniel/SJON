@@ -41,7 +41,7 @@ fn lowerIdentity(
     input: *const Lowering.LoweringInput,
     out: *Lowering.LoweringOutput,
 ) Lowering.LoweringError!void {
-    const new_head = try std.fmt.allocPrint(arena, "{s}-normal", .{input.head});
+    const new_head = try arena.print("{s}-normal", .{input.head});
 
     var kvpairs: std.ArrayList(Lowering.EmittedKvpair) = .empty;
 
@@ -132,7 +132,7 @@ fn lowerBundle(
     var asset_kvs: std.ArrayList(Lowering.EmittedKvpair) = .empty;
     try asset_kvs.append(arena, .{
         .key = try arena.dupe(u8, "name"),
-        .value = .{ .symbol = try std.fmt.allocPrint(arena, "{s}-asset", .{name}) },
+        .value = .{ .symbol = try arena.print("{s}-asset", .{name}) },
     });
     if (kind_opt) |kind| {
         try asset_kvs.append(arena, .{
@@ -355,7 +355,7 @@ fn lowerRenderGraph(
             const kvs = try arena.alloc(Lowering.EmittedKvpair, 1);
             kvs[0] = .{
                 .key = try arena.dupe(u8, "name"),
-                .value = .{ .symbol = try std.fmt.allocPrint(arena, "tex-{d}", .{id}) },
+                .value = .{ .symbol = try arena.print("tex-{d}", .{id}) },
             };
             try out.append(arena, .{
                 .head = try arena.dupe(u8, "gpu-texture"),
@@ -373,7 +373,7 @@ fn lowerRenderGraph(
             if (id > 0) {
                 try kvs.append(arena, .{
                     .key = try arena.dupe(u8, "reads"),
-                    .value = .{ .symbol = try std.fmt.allocPrint(arena, "tex-{d}", .{id - 1}) },
+                    .value = .{ .symbol = try arena.print("tex-{d}", .{id - 1}) },
                 });
             }
             try out.append(arena, .{

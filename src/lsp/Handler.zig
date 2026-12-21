@@ -613,7 +613,7 @@ pub const SemanticToken = struct {
         // The legends are the client's only key to the indices and bits
         // below; a variant added without its name would silently shift
         // every later token's colour.
-        std.debug.assert(Type.legend.len == @typeInfo(Type).@"enum".fields.len);
+        std.debug.assert(Type.legend.len == @typeInfo(Type).@"enum".field_names.len);
         std.debug.assert(Mods.legend.len == 3);
     }
 
@@ -653,7 +653,7 @@ pub const SemanticToken = struct {
             data[base + 0] = delta_line;
             data[base + 1] = if (delta_line == 0) t.character - prev_character else t.character;
             data[base + 2] = t.length;
-            data[base + 3] = @intFromEnum(t.type);
+            data[base + 3] = @backingInt(t.type);
             data[base + 4] = t.mods.bits();
             prev_line = t.line;
             prev_character = t.character;
@@ -1555,13 +1555,11 @@ pub fn diagnosticResultId(
 ) Allocator.Error![]const u8 {
     if (self.context_id) |context_id| {
         return switch (doc.origin) {
-            .open => std.fmt.allocPrint(
-                arena,
+            .open => arena.print(
                 "v2:{s}:{d}:{d}",
                 .{ context_id, self.schema_generation, doc.version },
             ),
-            .workspace => std.fmt.allocPrint(
-                arena,
+            .workspace => arena.print(
                 "v2:{s}:{d}:h{x}",
                 .{
                     context_id,
@@ -1572,9 +1570,8 @@ pub fn diagnosticResultId(
         };
     }
     return switch (doc.origin) {
-        .open => std.fmt.allocPrint(arena, "{d}:{d}", .{ doc.version, self.schema_generation }),
-        .workspace => std.fmt.allocPrint(
-            arena,
+        .open => arena.print("{d}:{d}", .{ doc.version, self.schema_generation }),
+        .workspace => arena.print(
             "h{x}:{d}",
             .{ std.hash.Wyhash.hash(0, doc.source), self.schema_generation },
         ),
@@ -1757,8 +1754,7 @@ fn duplicateKeyRelated(
         // the duplicate itself, not the occurrence it duplicates.
         if (kv.key_span.start == span.start) break;
         if (!std.mem.eql(u8, kv.key, dup_key)) continue;
-        return try oneRelated(arena, uri, kv.key_span, try std.fmt.allocPrint(
-            arena,
+        return try oneRelated(arena, uri, kv.key_span, try arena.print(
             ":{s} is first defined here",
             .{dup_key},
         ));
@@ -1796,7 +1792,7 @@ fn exclusiveGroupRelated(
                     .uri = uri,
                     .span_start = kv.key_span.start,
                     .span_end = kv.key_span.end,
-                    .message = try std.fmt.allocPrint(arena, ":{s} is present here", .{key_name}),
+                    .message = try arena.print(":{s} is present here", .{key_name}),
                 });
             }
         }
@@ -1843,7 +1839,7 @@ fn crossRefRelated(
             .uri = self.tree_uris[def.tree_idx],
             .span_start = def.name_span.start,
             .span_end = def.name_span.end,
-            .message = try std.fmt.allocPrint(arena, "did you mean '{s}', defined here?", .{s.name}),
+            .message = try arena.print("did you mean '{s}', defined here?", .{s.name}),
         });
     }
     return out.items;
@@ -3362,7 +3358,7 @@ fn appendBound(
     exclusive: bool,
 ) Allocator.Error!void {
     try buf.appendSlice(arena, label);
-    try buf.appendSlice(arena, try std.fmt.allocPrint(arena, "{d}", .{b.value}));
+    try buf.appendSlice(arena, try arena.print("{d}", .{b.value}));
     if (b.unit) |u| try buf.appendSlice(arena, u);
     if (exclusive) try buf.appendSlice(arena, " (exclusive)");
 }
@@ -3377,7 +3373,7 @@ fn appendVectorFacts(
     // rejects the clash), so at most one length fact can fire.
     if (vs.len) |n| {
         try appendFactSep(arena, buf, first);
-        try buf.appendSlice(arena, try std.fmt.allocPrint(arena, "length {d}", .{n}));
+        try buf.appendSlice(arena, try arena.print("length {d}", .{n}));
     } else if (vs.min_len != null or vs.max_len != null) {
         try appendFactSep(arena, buf, first);
         try buf.appendSlice(arena, "length ");
@@ -3427,7 +3423,7 @@ fn appendLenBound(
     absent: []const u8,
 ) Allocator.Error!void {
     if (bound) |n| {
-        try buf.appendSlice(arena, try std.fmt.allocPrint(arena, "{d}", .{n}));
+        try buf.appendSlice(arena, try arena.print("{d}", .{n}));
     } else {
         try buf.appendSlice(arena, absent);
     }
@@ -3493,8 +3489,7 @@ fn appendMemberFacts(
         }
     }
     if (shown < ms.members.len) {
-        try buf.appendSlice(arena, try std.fmt.allocPrint(
-            arena,
+        try buf.appendSlice(arena, try arena.print(
             " … (+{d} more)",
             .{ms.members.len - shown},
         ));
@@ -3641,7 +3636,7 @@ fn biasDeprecatedLast(
         const prefix: u8 = if (itemIsDeprecated(item.*)) '1' else '0';
         // Fixed width so the key orders numerically under the client's
         // lexicographic sort.
-        item.sort_text = try std.fmt.allocPrint(arena, "{c}_{d:0>6}", .{ prefix, i });
+        item.sort_text = try arena.print("{c}_{d:0>6}", .{ prefix, i });
     }
     return out;
 }
@@ -3985,7 +3980,7 @@ fn resolveFormHeadVocabulary(
                     // slot holds, `(k :eases [(|)])`. An element is
                     // typed by the slot's element kind, which is where
                     // its head-set lives.
-                    const is_element = if (ctx.enclosing_form_idx) |pf| @intFromEnum(kv_hdr.value) != @intFromEnum(pf) else false;
+                    const is_element = if (ctx.enclosing_form_idx) |pf| @backingInt(kv_hdr.value) != @backingInt(pf) else false;
                     return switch (k.value_type) {
                         .expr => .expr,
                         .form => .{ .kind = .form },
@@ -4109,7 +4104,7 @@ fn completionsForFormHead(
             try items.append(arena, .{
                 .label = f.name,
                 .kind = .constructor,
-                .detail = try std.fmt.allocPrint(arena, "local form ({s})", .{slot.plugin.?.name}),
+                .detail = try arena.print("local form ({s})", .{slot.plugin.?.name}),
                 .documentation = f.description,
                 .insert_text = snippet,
                 .insert_text_format = if (snippet != null) .snippet else .plain_text,
@@ -4126,7 +4121,7 @@ fn completionsForFormHead(
                 try items.append(arena, .{
                     .label = f.name,
                     .kind = .constructor,
-                    .detail = try std.fmt.allocPrint(arena, "form ({s})", .{p.name}),
+                    .detail = try arena.print("form ({s})", .{p.name}),
                     .documentation = f.description,
                     .insert_text = snippet,
                     .insert_text_format = if (snippet != null) .snippet else .plain_text,
@@ -4140,7 +4135,7 @@ fn completionsForFormHead(
                 try items.append(arena, .{
                     .label = f.name,
                     .kind = .function,
-                    .detail = try std.fmt.allocPrint(arena, "expr ({s})", .{p.name}),
+                    .detail = try arena.print("expr ({s})", .{p.name}),
                     .documentation = f.description,
                 });
             }
@@ -4180,7 +4175,7 @@ fn appendHeadSetCandidate(
         .label = head.name,
         .kind = .constructor,
         .detail = if (owner) |o|
-            try std.fmt.allocPrint(arena, "head ({s})", .{o.name})
+            try arena.print("head ({s})", .{o.name})
         else
             "head",
         .documentation = description,
@@ -4223,7 +4218,7 @@ fn completionsForExprArg(
             try items.append(arena, .{
                 .label = f.name,
                 .kind = .function,
-                .detail = try std.fmt.allocPrint(arena, "expr ({s})", .{p.name}),
+                .detail = try arena.print("expr ({s})", .{p.name}),
                 .documentation = f.description,
                 .insert_text = snippet,
                 .insert_text_format = .snippet,
@@ -4526,14 +4521,14 @@ fn appendValueTypePlaceholder(
     const n = tab.*;
     tab.* += 1;
     const piece = switch (vt) {
-        .string => try std.fmt.allocPrint(arena, "\"${d}\"", .{n}),
-        .number => try std.fmt.allocPrint(arena, "${{{d}:0}}", .{n}),
-        .boolean => try std.fmt.allocPrint(arena, "${{{d}|true,false|}}", .{n}),
-        .symbol => try std.fmt.allocPrint(arena, "${{{d}:symbol}}", .{n}),
-        .nil => try std.fmt.allocPrint(arena, "${{{d}:nil}}", .{n}),
-        .vector => try std.fmt.allocPrint(arena, "[${d}]", .{n}),
-        .form, .expr => try std.fmt.allocPrint(arena, "(${d})", .{n}),
-        .any => try std.fmt.allocPrint(arena, "${d}", .{n}),
+        .string => try arena.print("\"${d}\"", .{n}),
+        .number => try arena.print("${{{d}:0}}", .{n}),
+        .boolean => try arena.print("${{{d}|true,false|}}", .{n}),
+        .symbol => try arena.print("${{{d}:symbol}}", .{n}),
+        .nil => try arena.print("${{{d}:nil}}", .{n}),
+        .vector => try arena.print("[${d}]", .{n}),
+        .form, .expr => try arena.print("(${d})", .{n}),
+        .any => try arena.print("${d}", .{n}),
         .named => |ref| {
             // Unit-aware: number kind with at least one allowed unit
             // emits a number placeholder followed by a unit placeholder
@@ -4547,11 +4542,11 @@ fn appendValueTypePlaceholder(
                         tab.* += 1;
                         try buf.appendSlice(
                             arena,
-                            try std.fmt.allocPrint(arena, "${{{d}:0}}", .{n}),
+                            try arena.print("${{{d}:0}}", .{n}),
                         );
                         try buf.appendSlice(
                             arena,
-                            try std.fmt.allocPrint(arena, "${{{d}:", .{unit_tab}),
+                            try arena.print("${{{d}:", .{unit_tab}),
                         );
                         try appendSnippetEscaped(arena, buf, u.allowed[0]);
                         try buf.append(arena, '}');
@@ -4560,7 +4555,7 @@ fn appendValueTypePlaceholder(
                 },
                 else => {},
             }
-            try buf.appendSlice(arena, try std.fmt.allocPrint(arena, "${{{d}:", .{n}));
+            try buf.appendSlice(arena, try arena.print("${{{d}:", .{n}));
             try appendSnippetEscaped(arena, buf, ref.name);
             try buf.append(arena, '}');
             return;
@@ -4618,7 +4613,7 @@ fn completionsForKeywordKey(
     var present: std.StringHashMapUnmanaged(void) = .empty;
     const tags = tree.nodes.items(.tag);
     for (enclosing.children) |child| {
-        if (tags[@intFromEnum(child)] != .kvpair) continue;
+        if (tags[@backingInt(child)] != .kvpair) continue;
         const kv = tree.kvpairHeader(child);
         try present.put(arena, kv.key, {});
     }
@@ -4698,7 +4693,7 @@ fn appendKeyCandidates(
             .kind = .field,
             .detail = try keyDetail(arena, k),
             .documentation = k.description,
-            .sort_text = try std.fmt.allocPrint(arena, "{c}_{s}", .{ sort_prefix, k.name }),
+            .sort_text = try arena.print("{c}_{s}", .{ sort_prefix, k.name }),
             .filter_text = k.name,
         });
     }
@@ -4828,7 +4823,7 @@ fn completedKeyItems(
     for (out) |*item| {
         item.filter_text = key_token;
         const value = item.insert_text orelse item.label;
-        const new_text = try std.fmt.allocPrint(arena, "{s} {s}", .{ key_token, value });
+        const new_text = try arena.print("{s} {s}", .{ key_token, value });
         item.insert_text = new_text;
         item.text_edit = .{
             .span_start = token_start,
@@ -5031,9 +5026,9 @@ fn completionsForVectorElement(
     const form_header = tree.formHeader(form_idx);
     var owning: ?Ast.KvPairHeader = null;
     for (form_header.children) |child| {
-        if (tags[@intFromEnum(child)] != .kvpair) continue;
+        if (tags[@backingInt(child)] != .kvpair) continue;
         const kv = tree.kvpairHeader(child);
-        if (@intFromEnum(kv.value) == @intFromEnum(vec_idx)) {
+        if (@backingInt(kv.value) == @backingInt(vec_idx)) {
             owning = kv;
             break;
         }
@@ -5140,7 +5135,7 @@ fn stringFormatSnippet(
     items[0] = .{
         .label = label,
         .kind = .enum_member,
-        .detail = try std.fmt.allocPrint(arena, "string ({s})", .{label}),
+        .detail = try arena.print("string ({s})", .{label}),
         .insert_text = try arena.dupe(u8, template),
         .insert_text_format = .snippet,
         .filter_text = label,
@@ -5172,10 +5167,10 @@ fn completionsForFormValuedSlot(
         const lookup = self.lookupHeadIn(name, ns, slot);
         const snippet = switch (lookup) {
             .found => |h| try buildFormValueSnippet(arena, self.schema, h.form.*),
-            else => try std.fmt.allocPrint(arena, "({s} $0)", .{raw_name}),
+            else => try arena.print("({s} $0)", .{raw_name}),
         };
         const detail: []const u8 = switch (lookup) {
-            .found => |h| try std.fmt.allocPrint(arena, "form ({s})", .{h.plugin.name}),
+            .found => |h| try arena.print("form ({s})", .{h.plugin.name}),
             else => "",
         };
         const documentation: []const u8 = switch (lookup) {
@@ -5261,7 +5256,7 @@ fn completionsForCrossRef(
         try items.append(arena, .{
             .label = name,
             .kind = .enum_member,
-            .detail = try std.fmt.allocPrint(arena, "ref → {s}", .{shown_target}),
+            .detail = try arena.print("ref → {s}", .{shown_target}),
         });
     }
     return items.toOwnedSlice(arena);
@@ -5279,10 +5274,10 @@ fn findKvpairValueText(
     const tree = &doc.tree;
     const tags = tree.nodes.items(.tag);
     for (enclosing.children) |child| {
-        if (tags[@intFromEnum(child)] != .kvpair) continue;
+        if (tags[@backingInt(child)] != .kvpair) continue;
         const kv = tree.kvpairHeader(child);
         if (!std.mem.eql(u8, kv.key, key_name)) continue;
-        if (tags[@intFromEnum(kv.value)] != .symbol) return null;
+        if (tags[@backingInt(kv.value)] != .symbol) return null;
         const v_span = tree.spanOf(kv.value);
         return doc.source[v_span.start..v_span.end];
     }
@@ -5299,7 +5294,7 @@ fn findKvpairValueByKey(
 ) ?Ast.NodeIndex {
     const tags = tree.nodes.items(.tag);
     for (enclosing.children) |child| {
-        if (tags[@intFromEnum(child)] != .kvpair) continue;
+        if (tags[@backingInt(child)] != .kvpair) continue;
         const kv = tree.kvpairHeader(child);
         if (std.mem.eql(u8, kv.key, key_name)) return kv.value;
     }
@@ -5735,7 +5730,7 @@ fn findParentFormIdx(tree: *const Ast.Tree, child: Ast.NodeIndex) ?Ast.NodeIndex
     while (i < tags.len) : (i += 1) {
         if (tags[i] != .form) continue;
         const idx = Ast.NodeIndex.from(i);
-        if (@intFromEnum(idx) == @intFromEnum(child)) continue;
+        if (@backingInt(idx) == @backingInt(child)) continue;
         const span = tree.spanOf(idx);
         if (span.start > child_span.start or span.end < child_span.end) continue;
         const size = span.end - span.start;
@@ -5774,7 +5769,7 @@ fn canonicaliseFormHead(
         .found => |h| h,
         else => return null,
     };
-    return try std.fmt.allocPrint(arena, "{s}/{s}", .{ hit.plugin.name, hit.form.name });
+    return try arena.print("{s}/{s}", .{ hit.plugin.name, hit.form.name });
 }
 
 /// Walk the ancestor chain from `start` (inclusive) toward the root,
@@ -5787,7 +5782,7 @@ fn canonicaliseFormHead(
 /// Used by scope-aware cross-ref completion: given a `xref.scope_form`,
 /// the LSP must find the nearest enclosing instance of that form to
 /// pick the right `ScopeId.lexical(...)` — `lexical_id` is the form's
-/// `@intFromEnum(NodeIndex)` (see `Validator.ScopeId.lexical`).
+/// `@backingInt(NodeIndex)` (see `Validator.ScopeId.lexical`).
 fn findEnclosingScopeFormIdx(
     self: *const Self,
     arena: Allocator,
@@ -6105,7 +6100,7 @@ fn appendSymbols(
         .form => {
             const hdr = tree.formHeader(idx);
             const name = if (hdr.namespace) |ns|
-                try std.fmt.allocPrint(arena, "{s}/{s}", .{ ns, hdr.head })
+                try arena.print("{s}/{s}", .{ ns, hdr.head })
             else
                 try arena.dupe(u8, hdr.head);
             var children: std.ArrayList(DocumentSymbol) = .empty;
@@ -6505,7 +6500,7 @@ fn selectionChainAt(
 
     std.debug.assert(out.items.len > 0);
     std.mem.reverse(SelectionRange, out.items);
-    if (std.debug.runtime_safety) {
+    if (@import("builtin").mode.runtimeSafety()) {
         // Every link encloses the one before it: the chain only ever
         // widens, so an editor pressing "expand" never shrinks.
         for (out.items[1..], out.items[0 .. out.items.len - 1]) |outer, inner| {
@@ -7148,7 +7143,7 @@ fn appendUnknownFormFix(
         null;
     const suggestion = (try self.closestFormName(arena, bad, &doc.tree, call)) orelse return;
 
-    const title = try std.fmt.allocPrint(arena, "Replace with `{s}`", .{suggestion});
+    const title = try arena.print("Replace with `{s}`", .{suggestion});
     try appendSingleEditAction(arena, out, d, title, d.span.start, d.span.end, suggestion);
 }
 
@@ -7209,7 +7204,7 @@ fn appendUnknownLocalFormFix(
         return;
     };
 
-    const title = try std.fmt.allocPrint(arena, "Replace with `{s}`", .{suggestion});
+    const title = try arena.print("Replace with `{s}`", .{suggestion});
     try appendSingleEditAction(arena, out, d, title, d.span.start, d.span.end, suggestion);
 }
 
@@ -7235,8 +7230,8 @@ fn appendUnknownKeyFix(
     };
     const suggestion = (try closestKeyName(arena, bad, hit.form.keys)) orelse return;
 
-    const new_text = try std.fmt.allocPrint(arena, ":{s}", .{suggestion});
-    const title = try std.fmt.allocPrint(arena, "Replace with `:{s}`", .{suggestion});
+    const new_text = try arena.print(":{s}", .{suggestion});
+    const title = try arena.print("Replace with `:{s}`", .{suggestion});
     try appendSingleEditAction(arena, out, d, title, d.span.start, d.span.end, new_text);
 }
 
@@ -7257,8 +7252,8 @@ fn appendAmbiguousFormFix(
         else => return,
     };
     for (claimants) |p| {
-        const new_text = try std.fmt.allocPrint(arena, "{s}/{s}", .{ p.name, head });
-        const title = try std.fmt.allocPrint(arena, "Qualify with `{s}/{s}`", .{ p.name, head });
+        const new_text = try arena.print("{s}/{s}", .{ p.name, head });
+        const title = try arena.print("Qualify with `{s}/{s}`", .{ p.name, head });
         try appendSingleEditAction(arena, out, d, title, d.span.start, d.span.end, new_text);
     }
 }
@@ -7314,8 +7309,8 @@ fn appendMissingKeyStubs(
         if (kvpairChildPresent(&doc.tree, hdr.children, k.name)) continue;
 
         const stub = stubLiteral(k.value_type);
-        const new_text = try std.fmt.allocPrint(arena, " :{s} {s}", .{ k.name, stub });
-        const title = try std.fmt.allocPrint(arena, "Insert `:{s}` with stub", .{k.name});
+        const new_text = try arena.print(" :{s} {s}", .{ k.name, stub });
+        const title = try arena.print("Insert `:{s}` with stub", .{k.name});
         try appendSingleEditAction(arena, out, d, title, close_paren, close_paren, new_text);
     }
 }
@@ -7365,7 +7360,7 @@ fn appendExprKvpairFix(
     const value_span = doc.tree.spanOf(kvh.value);
     if (value_span.start <= d.span.start) return;
 
-    const title = try std.fmt.allocPrint(arena, "Drop `:{s}` (keep value)", .{kvh.key});
+    const title = try arena.print("Drop `:{s}` (keep value)", .{kvh.key});
     try appendSingleEditAction(arena, out, d, title, d.span.start, value_span.start, "");
 }
 
@@ -7432,7 +7427,7 @@ fn resolveCrossRefTargetAndScope(
         const sf_raw = xref.scope_form orelse break :blk .tree(tree_idx);
         const canon_scope = (try self.canonicaliseFormHead(arena, sf_raw, null)) orelse return null;
         const scope_form_idx = (try self.findEnclosingScopeFormIdx(arena, &doc.tree, enclosing_form_idx, canon_scope)) orelse return null;
-        break :blk .lexical(tree_idx, @intFromEnum(scope_form_idx));
+        break :blk .lexical(tree_idx, @backingInt(scope_form_idx));
     };
 
     return .{ .bucket = bucket, .scope = scope, .targets = hits };
@@ -7524,7 +7519,7 @@ fn appendCrossRefFix(
     try self.appendCrossRefCandidates(arena, uri, doc, slot, xref, &names);
     const suggestion = (try firstSuggestion(arena, bad, names.items)) orelse return;
 
-    const title = try std.fmt.allocPrint(arena, "Replace with `{s}`", .{suggestion});
+    const title = try arena.print("Replace with `{s}`", .{suggestion});
     try appendSingleEditAction(arena, out, d, title, bad_span.start, bad_span.end, suggestion);
 }
 
@@ -7679,11 +7674,11 @@ fn appendClosestValueFix(
     if (bad_tag == .symbol and !isPlainSymbol(suggestion)) return;
 
     const new_text: []const u8 = switch (bad_tag) {
-        .string => try std.fmt.allocPrint(arena, "\"{s}\"", .{suggestion}),
+        .string => try arena.print("\"{s}\"", .{suggestion}),
         else => suggestion,
     };
 
-    const title = try std.fmt.allocPrint(arena, "Replace with `{s}`", .{suggestion});
+    const title = try arena.print("Replace with `{s}`", .{suggestion});
     try appendSingleEditAction(arena, out, d, title, bad_span.start, bad_span.end, new_text);
 }
 
@@ -7803,7 +7798,7 @@ fn appendDuplicateKeyFix(
         s -= 1;
     }
 
-    const title = try std.fmt.allocPrint(arena, "Remove duplicate `:{s}`", .{kvh.key});
+    const title = try arena.print("Remove duplicate `:{s}`", .{kvh.key});
     try appendSingleEditAction(arena, out, d, title, sweep_start, kvpair_span.end, "");
 }
 
@@ -8433,19 +8428,19 @@ pub fn freshName(
     // two share a lifetime (see `dropCrossRefIndex`), so probing the map
     // while the index is null is reading through a dropped registry.
     const xri = self.cross_ref_index orelse
-        return try std.fmt.allocPrint(arena, "{s}-1", .{site.head});
+        return try arena.print("{s}-1", .{site.head});
     const tree_idx = self.uri_to_tree_idx.get(uri) orelse return null;
 
     // Reuse the fix/completion path's scope+target resolution so the
     // collision set is exactly the names the reference would resolve against.
     const resolved = (try self.resolveCrossRefTargetAndScope(arena, doc, tree_idx, site.enclosing_form_idx, site.xref)) orelse
-        return try std.fmt.allocPrint(arena, "{s}-1", .{site.head});
+        return try arena.print("{s}-1", .{site.head});
 
     // The registered-name set is finite and each candidate is distinct, so
     // the first free `<head>-<n>` is found within (count + 1) iterations.
     var n: u32 = 1;
     while (true) : (n += 1) {
-        const candidate = try std.fmt.allocPrint(arena, "{s}-{d}", .{ site.head, n });
+        const candidate = try arena.print("{s}-{d}", .{ site.head, n });
         if (!xri.contains(resolved.scope, resolved.bucket, candidate)) return candidate;
     }
 }
@@ -8673,7 +8668,7 @@ fn isOneSymbol(arena: Allocator, name: []const u8) bool {
     if (name.len == 0) return false;
     // Only reachable on OOM; a rename that cannot allocate is refused
     // rather than allowed through unchecked.
-    const src = arena.dupeZ(u8, name) catch return false;
+    const src = arena.dupeSentinel(u8, name, 0) catch return false;
     var lexer = sjon.Lexer.init(src);
     const tok = lexer.next();
     if (tok.tag != .symbol) return false;
@@ -8716,8 +8711,7 @@ pub fn rename(
     // client that skipped prepareRename — which already declined.
     if (index.providerBacked(site.scope, site.target)) |provider| {
         return .{ .err = .{
-            .message = try std.fmt.allocPrint(
-                arena,
+            .message = try arena.print(
                 "cannot rename `{s}`: the name is extracted from opaque content by provider `{s}` — edit the source string instead",
                 .{ site.name, provider },
             ),
@@ -8730,8 +8724,7 @@ pub fn rename(
     // the client an edit that breaks the document it is applied to.
     if (!isOneSymbol(arena, new_name)) {
         return .{ .err = .{
-            .message = try std.fmt.allocPrint(
-                arena,
+            .message = try arena.print(
                 "cannot rename to `{s}`: not a symbol",
                 .{new_name},
             ),
@@ -8742,8 +8735,7 @@ pub fn rename(
     if (!std.mem.eql(u8, site.name, new_name)) {
         if (index.lookup(site.scope, site.target, new_name)) |_| {
             return .{ .err = .{
-                .message = try std.fmt.allocPrint(
-                    arena,
+                .message = try arena.print(
                     "cannot rename: `{s}` already declared in this scope",
                     .{new_name},
                 ),

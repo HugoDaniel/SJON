@@ -241,7 +241,7 @@ engine's registration pass, which is exactly what the reader does not have.
 
 ## Rust crate
 
-Install with `cargo add sjon-host@1.8.0` (Rust ≥ 1.92), then provide a
+Install with `cargo add sjon-host@1.9.0` (Rust ≥ 1.92), then provide a
 matching external `sjon.wasm`. The crates.io package builds without the
 repository conformance corpus or a Zig toolchain.
 

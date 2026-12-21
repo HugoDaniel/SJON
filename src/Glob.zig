@@ -193,21 +193,31 @@ fn startsWithLiteral(lit: []const u8, path: []const u8) bool {
 
 const testing = std.testing;
 
+/// Comptime string repetition — the 0.17.1 replacement for the removed
+/// `unit ** n` operator where `unit` is several bytes (`@splat` covers
+/// single bytes only). Both parameters are comptime, so calls compose
+/// with `++` in comptime string assembly.
+fn repeat(comptime unit: []const u8, comptime n: usize) [unit.len * n]u8 {
+    var buf: [unit.len * n]u8 = undefined;
+    for (0..n) |i| @memcpy(buf[i * unit.len ..][0..unit.len], unit);
+    return buf;
+}
+
 test "Glob: over-length pattern fails closed" {
     // Without the cap, a 513-char literal pattern matches char-for-char and
     // recurses one frame per literal — unbounded stack from a project file.
-    const over = "a" ** (MAX_PATTERN_LEN + 1);
-    try testing.expect(!match(over, over));
+    const over: [MAX_PATTERN_LEN + 1]u8 = @splat('a');
+    try testing.expect(!match(&over, &over));
     // Exactly at the cap still matches — the boundary is inclusive.
-    const at_cap = "a" ** MAX_PATTERN_LEN;
-    try testing.expect(match(at_cap, at_cap));
+    const at_cap: [MAX_PATTERN_LEN]u8 = @splat('a');
+    try testing.expect(match(&at_cap, &at_cap));
 }
 
 test "Glob: over-cap **-tower is rejected by the length cap" {
     // 200 `**/` segments = 600 bytes > cap → fails closed before recursing,
     // so the exponential `**`-tower blowup is never entered.
-    const tower = "**/" ** 200;
-    try testing.expect(!match(tower, "a/b/c/x"));
+    const tower = repeat("**/", 200);
+    try testing.expect(!match(&tower, "a/b/c/x"));
 }
 
 test "Glob: a **-tower under the length cap is bounded by the step ceiling" {
@@ -215,10 +225,12 @@ test "Glob: a **-tower under the length cap is bounded by the step ceiling" {
     // each retries the rest at every offset of the path, O(len^12). This
     // did not return within a minute; now it fails closed at
     // MAX_MATCH_STEPS. A pattern that does match is unaffected.
-    const tower = "**/" ** 12 ++ "x";
-    const long_path = "a/" ** 50 ++ "y";
+    // Comptime `++` chains already produce string pointers, so no `&`.
+    const tower = repeat("**/", 12) ++ "x";
+    const long_path = repeat("a/", 50) ++ "y";
     try testing.expect(!match(tower, long_path));
-    try testing.expect(match("**/" ** 12 ++ "y", "a/b/c/y"));
+    const tower_y = repeat("**/", 12) ++ "y";
+    try testing.expect(match(tower_y, "a/b/c/y"));
 }
 
 test "Glob: modest **-tower matches at any depth and terminates" {
@@ -230,8 +242,8 @@ test "Glob: near-cap single-star pattern terminates" {
     // 256 `a*` pairs = 512 bytes (exactly at the cap, so accepted). The path
     // has no `a`, so the first literal fails in O(1); the point is that a
     // cap-length pattern is admitted and returns promptly.
-    const pat = "a*" ** (MAX_PATTERN_LEN / 2);
-    try testing.expect(!match(pat, "zzz"));
+    const pat = repeat("a*", MAX_PATTERN_LEN / 2);
+    try testing.expect(!match(&pat, "zzz"));
 }
 
 test "Glob: nested braces do not crash (unsupported, still terminates)" {

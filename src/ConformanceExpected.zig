@@ -422,9 +422,9 @@ pub fn parseExpectedDiagnostics(
                         // Vector indices appear as bare numbers like `1`
                         // in path slots — produce the same decimal-string
                         // shape `indexStep` allocates on the validator side.
-                        .number => try std.fmt.allocPrint(a, "{d}", .{tree.numberOf(ei)}),
-                        .number_i64 => try std.fmt.allocPrint(a, "{d}", .{tree.numberI64Of(ei)}),
-                        .number_u64 => try std.fmt.allocPrint(a, "{d}", .{tree.numberU64Of(ei)}),
+                        .number => try a.print("{d}", .{tree.numberOf(ei)}),
+                        .number_i64 => try a.print("{d}", .{tree.numberI64Of(ei)}),
+                        .number_u64 => try a.print("{d}", .{tree.numberU64Of(ei)}),
                         .string => tree.stringText(ei),
                         else => return error.MalformedExpected,
                     };

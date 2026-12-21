@@ -319,8 +319,7 @@ fn loadProjectFile(
             try diags.append(a, .{
                 .span = .{ .start = 0, .end = 0 },
                 .code = .invalid_manifest,
-                .message = try std.fmt.allocPrint(
-                    a,
+                .message = try a.print(
                     "could not read project file `{s}`: {s}",
                     .{ project_path, @errorName(err) },
                 ),
@@ -341,8 +340,7 @@ fn loadProjectFile(
         try diags.append(a, .{
             .span = .{ .start = 0, .end = 0 },
             .code = .invalid_manifest,
-            .message = try std.fmt.allocPrint(
-                a,
+            .message = try a.print(
                 "expected a single (project …) form in {s}",
                 .{PROJECT_FILE_NAME},
             ),
@@ -358,8 +356,7 @@ fn loadProjectFile(
         try diags.append(a, .{
             .span = tree.spanOf(root_idx),
             .code = .invalid_manifest,
-            .message = try std.fmt.allocPrint(
-                a,
+            .message = try a.print(
                 "expected a (project …) form at top level of {s}",
                 .{PROJECT_FILE_NAME},
             ),
@@ -372,8 +369,7 @@ fn loadProjectFile(
         try diags.append(a, .{
             .span = hdr.head_span,
             .code = .invalid_manifest,
-            .message = try std.fmt.allocPrint(
-                a,
+            .message = try a.print(
                 "expected (project …) at top level of {s}, got `{s}`",
                 .{ PROJECT_FILE_NAME, hdr.head },
             ),
@@ -422,8 +418,7 @@ fn walkProjectForm(
                 .span = tree.spanOf(ci),
                 .severity = .warning,
                 .code = .unknown_project_key,
-                .message = try std.fmt.allocPrint(
-                    a,
+                .message = try a.print(
                     "unknown project-file key `:{s}`",
                     .{kv.key},
                 ),
@@ -527,8 +522,7 @@ fn indexOneManifest(
                 try diags.append(a, .{
                     .span = path_span,
                     .code = .invalid_manifest,
-                    .message = try std.fmt.allocPrint(
-                        a,
+                    .message = try a.print(
                         "`:plugins` entries must be a path string or `(plugin-entry …)`; got `({s} …)`",
                         .{hdr.head},
                     ),
@@ -588,8 +582,7 @@ fn indexOneManifest(
             try diags.append(a, .{
                 .span = path_span,
                 .code = .invalid_manifest,
-                .message = try std.fmt.allocPrint(
-                    a,
+                .message = try a.print(
                     "manifest at `{s}` unreadable: {s}",
                     .{ manifest_path, @errorName(err) },
                 ),
@@ -608,8 +601,7 @@ fn indexOneManifest(
             try diags.append(a, .{
                 .span = path_span,
                 .code = .invalid_manifest,
-                .message = try std.fmt.allocPrint(
-                    a,
+                .message = try a.print(
                     "manifest at `{s}` is not a (plugin …) form",
                     .{manifest_path},
                 ),
@@ -638,8 +630,7 @@ fn indexOneManifest(
         try diags.append(a, .{
             .span = path_span,
             .code = .duplicate_plugin_name,
-            .message = try std.fmt.allocPrint(
-                a,
+            .message = try a.print(
                 "plugin `:name {s}` already declared by `{s}`; refusing last-wins",
                 .{ name_owned, existing.manifest_path },
             ),
@@ -706,8 +697,7 @@ fn resolveReference(
             error.OutOfMemory => return error.OutOfMemory,
             else => return .{ .failure = .{
                 .code = .unresolved_plugin,
-                .detail = try std.fmt.allocPrint(
-                    arena,
+                .detail = try arena.print(
                     "explicit :path `{s}` unreadable: {s}",
                     .{ abs_path, @errorName(err) },
                 ),
@@ -726,8 +716,7 @@ fn resolveReference(
                 if (!std.mem.eql(u8, project_v, use_v)) {
                     return .{ .failure = .{
                         .code = .pin_disagreement,
-                        .detail = try std.fmt.allocPrint(
-                            arena,
+                        .detail = try arena.print(
                             "project pins `:version \"{s}\"` but `(use-plugin \"{s}\" :version \"{s}\")` disagrees",
                             .{ project_v, ref.name, use_v },
                         ),
@@ -740,8 +729,7 @@ fn resolveReference(
                 if (!std.mem.eql(u8, project_h, use_h)) {
                     return .{ .failure = .{
                         .code = .pin_disagreement,
-                        .detail = try std.fmt.allocPrint(
-                            arena,
+                        .detail = try arena.print(
                             "project pins `:hash \"{s}\"` but `(use-plugin \"{s}\" :hash \"{s}\")` disagrees",
                             .{ project_h, ref.name, use_h },
                         ),
@@ -759,8 +747,7 @@ fn resolveReference(
     if (self.project_file_path == null) {
         return .{ .failure = .{
             .code = .unresolved_plugin,
-            .detail = try std.fmt.allocPrint(
-                arena,
+            .detail = try arena.print(
                 "no plugin named `{s}` (no project file in `{s}`)",
                 .{ ref.name, self.project_root },
             ),
@@ -768,8 +755,7 @@ fn resolveReference(
     }
     return .{ .failure = .{
         .code = .unresolved_plugin,
-        .detail = try std.fmt.allocPrint(
-            arena,
+        .detail = try arena.print(
             "no plugin named `{s}` in `{s}`",
             .{ ref.name, self.project_file_path.? },
         ),
@@ -823,8 +809,7 @@ fn resolveManifestWasm(
         if (escapesPackageDir(rel)) {
             return .{ .failure = .{
                 .code = .plugin_wasm_resolved_outside_package,
-                .detail = try std.fmt.allocPrint(
-                    arena,
+                .detail = try arena.print(
                     ":wasm-file `{s}` resolves outside the manifest's package directory",
                     .{rel},
                 ),
@@ -835,8 +820,7 @@ fn resolveManifestWasm(
             error.OutOfMemory => return error.OutOfMemory,
             else => return .{ .failure = .{
                 .code = .unresolved_plugin,
-                .detail = try std.fmt.allocPrint(
-                    arena,
+                .detail = try arena.print(
                     ":wasm-file `{s}` unreadable: {s}",
                     .{ overridden, @errorName(err) },
                 ),
@@ -1047,7 +1031,7 @@ fn prefixedDiagnostic(
         .span = d.span,
         .severity = d.severity,
         .code = d.code,
-        .message = try std.fmt.allocPrint(a, "in {s}: {s}", .{ manifest_path, d.message }),
+        .message = try a.print("in {s}: {s}", .{ manifest_path, d.message }),
         .path = try Ast.dupePath(a, d.path),
     };
 }
@@ -1059,7 +1043,7 @@ fn prefixedDiagnostic(
 const testing = std.testing;
 
 fn tmpRootPath(a: Allocator, sub_path: []const u8) ![]u8 {
-    return std.fmt.allocPrint(a, ".zig-cache/tmp/{s}", .{sub_path});
+    return a.print(".zig-cache/tmp/{s}", .{sub_path});
 }
 
 test "FilesystemResolver: no project file → empty index, resolves nothing by name" {
@@ -1094,7 +1078,7 @@ test "FilesystemResolver: project file with one valid plugin indexes by :name" {
         .data = "(project :plugins [\"shapes.sjon\"])",
     });
 
-    const project_file = try std.fmt.allocPrint(testing.allocator, "{s}/sjon-project.sjon", .{root});
+    const project_file = try testing.allocator.print("{s}/sjon-project.sjon", .{root});
     defer testing.allocator.free(project_file);
 
     var fs = try Self.init(testing.allocator, testing.io, root, project_file);
@@ -1133,7 +1117,7 @@ test "FilesystemResolver.init converges under allocation failure without leaking
         .sub_path = "sjon-project.sjon",
         .data = "(project :plugins [\"shapes.sjon\"])",
     });
-    const project_file = try std.fmt.allocPrint(testing.allocator, "{s}/sjon-project.sjon", .{root});
+    const project_file = try testing.allocator.print("{s}/sjon-project.sjon", .{root});
     defer testing.allocator.free(project_file);
 
     const Probe = struct {
@@ -1164,7 +1148,7 @@ test "FilesystemResolver: duplicate :name across :plugins entries emits duplicat
         .data = "(project :plugins [\"a.sjon\" \"b.sjon\"])",
     });
 
-    const project_file = try std.fmt.allocPrint(testing.allocator, "{s}/sjon-project.sjon", .{root});
+    const project_file = try testing.allocator.print("{s}/sjon-project.sjon", .{root});
     defer testing.allocator.free(project_file);
 
     var fs = try Self.init(testing.allocator, testing.io, root, project_file);
@@ -1186,7 +1170,7 @@ test "FilesystemResolver: missing manifest path emits invalid_manifest at path s
         .data = "(project :plugins [\"missing.sjon\"])",
     });
 
-    const project_file = try std.fmt.allocPrint(testing.allocator, "{s}/sjon-project.sjon", .{root});
+    const project_file = try testing.allocator.print("{s}/sjon-project.sjon", .{root});
     defer testing.allocator.free(project_file);
 
     var fs = try Self.init(testing.allocator, testing.io, root, project_file);
@@ -1252,7 +1236,7 @@ test "FilesystemResolver: project file with non-(project …) root reports inval
         .data = "(not-project :plugins [])",
     });
 
-    const project_file = try std.fmt.allocPrint(testing.allocator, "{s}/sjon-project.sjon", .{root});
+    const project_file = try testing.allocator.print("{s}/sjon-project.sjon", .{root});
     defer testing.allocator.free(project_file);
 
     var fs = try Self.init(testing.allocator, testing.io, root, project_file);
@@ -1274,7 +1258,7 @@ test "FilesystemResolver: project file with a bare value (no form root) is inval
         .data = "42",
     });
 
-    const project_file = try std.fmt.allocPrint(testing.allocator, "{s}/sjon-project.sjon", .{root});
+    const project_file = try testing.allocator.print("{s}/sjon-project.sjon", .{root});
     defer testing.allocator.free(project_file);
 
     var fs = try Self.init(testing.allocator, testing.io, root, project_file);
@@ -1481,7 +1465,7 @@ test "FilesystemResolver: project file with (plugin-entry …) captures pins" {
         ,
     });
 
-    const project_file = try std.fmt.allocPrint(testing.allocator, "{s}/sjon-project.sjon", .{root});
+    const project_file = try testing.allocator.print("{s}/sjon-project.sjon", .{root});
     defer testing.allocator.free(project_file);
 
     var fs = try Self.init(testing.allocator, testing.io, root, project_file);
@@ -1513,7 +1497,7 @@ test "FilesystemResolver: project pin disagreement with use-plugin pin emits pin
         ,
     });
 
-    const project_file = try std.fmt.allocPrint(testing.allocator, "{s}/sjon-project.sjon", .{root});
+    const project_file = try testing.allocator.print("{s}/sjon-project.sjon", .{root});
     defer testing.allocator.free(project_file);
 
     var fs = try Self.init(testing.allocator, testing.io, root, project_file);
@@ -1549,7 +1533,7 @@ test "FilesystemResolver: project file v1.1 keys are captured" {
         ,
     });
 
-    const project_file = try std.fmt.allocPrint(testing.allocator, "{s}/sjon-project.sjon", .{root});
+    const project_file = try testing.allocator.print("{s}/sjon-project.sjon", .{root});
     defer testing.allocator.free(project_file);
 
     var fs = try Self.init(testing.allocator, testing.io, root, project_file);
@@ -1577,7 +1561,7 @@ test "FilesystemResolver: :lockfile false disables lockfile" {
         .data = "(project :lockfile false)",
     });
 
-    const project_file = try std.fmt.allocPrint(testing.allocator, "{s}/sjon-project.sjon", .{root});
+    const project_file = try testing.allocator.print("{s}/sjon-project.sjon", .{root});
     defer testing.allocator.free(project_file);
 
     var fs = try Self.init(testing.allocator, testing.io, root, project_file);
@@ -1598,7 +1582,7 @@ test "FilesystemResolver: unknown project key emits warning" {
         .data = "(project :nonsense \"something\")",
     });
 
-    const project_file = try std.fmt.allocPrint(testing.allocator, "{s}/sjon-project.sjon", .{root});
+    const project_file = try testing.allocator.print("{s}/sjon-project.sjon", .{root});
     defer testing.allocator.free(project_file);
 
     var fs = try Self.init(testing.allocator, testing.io, root, project_file);
@@ -1625,7 +1609,7 @@ test "FilesystemResolver: (exports …) form captures targets" {
         ,
     });
 
-    const project_file = try std.fmt.allocPrint(testing.allocator, "{s}/sjon-project.sjon", .{root});
+    const project_file = try testing.allocator.print("{s}/sjon-project.sjon", .{root});
     defer testing.allocator.free(project_file);
 
     var fs = try Self.init(testing.allocator, testing.io, root, project_file);
@@ -1649,7 +1633,7 @@ test "FilesystemResolver: takeProjectDiagnostics drains exactly once" {
         .data = "(not-project :plugins [])",
     });
 
-    const project_file = try std.fmt.allocPrint(testing.allocator, "{s}/sjon-project.sjon", .{root});
+    const project_file = try testing.allocator.print("{s}/sjon-project.sjon", .{root});
     defer testing.allocator.free(project_file);
 
     var fs = try Self.init(testing.allocator, testing.io, root, project_file);
@@ -1701,7 +1685,7 @@ test "FilesystemResolver: manifest-only resolution does not inspect wasm-file ov
     try testing.expect(manifest_only.manifest.wasm == null);
     try testing.expect(std.mem.indexOf(u8, manifest_only.manifest.source, ":wasm-file") != null);
 
-    const expected_path = try std.fmt.allocPrint(testing.allocator, "{s}/shapes.sjon", .{root});
+    const expected_path = try testing.allocator.print("{s}/shapes.sjon", .{root});
     defer testing.allocator.free(expected_path);
     try testing.expectEqualStrings(expected_path, manifest_only.manifest.source_path.?);
 }
@@ -1724,7 +1708,7 @@ test "FilesystemResolver: manifest-only resolution preserves source paths and du
         .sub_path = "sjon-project.sjon",
         .data = "(project :plugins [\"a.sjon\" \"b.sjon\"])\n",
     });
-    const project_file = try std.fmt.allocPrint(testing.allocator, "{s}/sjon-project.sjon", .{root});
+    const project_file = try testing.allocator.print("{s}/sjon-project.sjon", .{root});
     defer testing.allocator.free(project_file);
 
     var fs = try Self.init(testing.allocator, testing.io, root, project_file);
@@ -1746,7 +1730,7 @@ test "FilesystemResolver: manifest-only resolution preserves source paths and du
     }, arena.allocator());
     try testing.expect(named == .manifest);
     try testing.expect(named.manifest.wasm == null);
-    const expected_a = try std.fmt.allocPrint(testing.allocator, "{s}/a.sjon", .{root});
+    const expected_a = try testing.allocator.print("{s}/a.sjon", .{root});
     defer testing.allocator.free(expected_a);
     try testing.expectEqualStrings(expected_a, named.manifest.source_path.?);
 
@@ -1758,7 +1742,7 @@ test "FilesystemResolver: manifest-only resolution preserves source paths and du
     }, arena.allocator());
     try testing.expect(explicit == .manifest);
     try testing.expect(explicit.manifest.wasm == null);
-    const expected_b = try std.fmt.allocPrint(testing.allocator, "{s}/b.sjon", .{root});
+    const expected_b = try testing.allocator.print("{s}/b.sjon", .{root});
     defer testing.allocator.free(expected_b);
     try testing.expectEqualStrings(expected_b, explicit.manifest.source_path.?);
 }
